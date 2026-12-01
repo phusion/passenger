@@ -37,13 +37,12 @@ end
 DL_URL = "https://nginx.org/download/nginx-#{VERSION}.tar.gz"
 SIG_URL = "#{DL_URL}.asc"
 KEY_URLS = [
-  # https://nginx.org/en/pgp_keys.html
-  "https://nginx.org/keys/nginx_signing.key",
-  "https://nginx.org/keys/thresh.key",
-  "https://nginx.org/keys/sb.key",
-  "https://nginx.org/keys/pluknet.key",
-  "https://nginx.org/keys/arut.key",
-  "https://nginx.org/keys/maxim.key",
+  "nginx_signing",
+  "thresh",
+  "sb",
+  "pluknet",
+  "arut",
+  "sai",
 ]
 
 puts DL_URL if debug
@@ -52,7 +51,8 @@ File.write("./dl.tar.gz", data) if debug
 puts SIG_URL if debug
 sig = URI.open(SIG_URL) do |f| f.read end
 
-KEY_URLS.each do |key_url|
+KEY_URLS.each do |key|
+  key_url = "https://nginx.org/keys/#{key}.key"
   puts key_url if debug
   key = URI.open(key_url) do |f| f.read end
   GPGME::Key.import(key) # only needed if the key has not been imported previously
