@@ -36,13 +36,13 @@ module PhusionPassenger
   VERSION_STRING = '6.2.3'
 
   # Tip: find the SHA-256 with ./dev/nginx_version_sha256 <VERSION>
-  PREFERRED_NGINX_VERSION = '1.30.7'
-  NGINX_SHA256_CHECKSUM = '2565b5c837050e958f70fb0f73c48e2bca4542ad349fd356f46fb0c72610bc6e'
+  PREFERRED_NGINX_VERSION = '1.30.8'
+  NGINX_SHA256_CHECKSUM = 'f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1'
 
   # Packaging may be locked to an older version due to the specific module configuration being
   # incompatible with the version we prefer (latest stable).
-  PACKAGING_PREFERRED_NGINX_VERSION = '1.30.7'
-  PACKAGING_NGINX_SHA256_CHECKSUM = '2565b5c837050e958f70fb0f73c48e2bca4542ad349fd356f46fb0c72610bc6e'
+  PACKAGING_PREFERRED_NGINX_VERSION = '1.30.8'
+  PACKAGING_NGINX_SHA256_CHECKSUM = 'f867314ada32e717b949930859656c48a72dc6657aec598db58af2f98a40e1c1'
 
   # sha256sum of the .tar.gz
   PREFERRED_PCRE_VERSION  = '10.49'
