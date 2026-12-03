@@ -197,6 +197,29 @@ private:
 		}
 	};
 
+	/**
+	 * Reports that app type autodetection failed because the app's
+	 * Passengerfile.json is invalid or was rejected. The details may come from
+	 * a file controlled by the app's user, so they only go to the log.
+	 */
+	class ReportAppLocalConfigError: public ErrorReport {
+	private:
+		string message;
+
+	public:
+		ReportAppLocalConfigError(const string &_message): message(_message) { }
+
+		int report(request_rec *r) {
+			r->status = 500;
+			ap_set_content_type(r, "text/html; charset=UTF-8");
+			ap_rputs("<h1>Passenger error #3</h1>\n", r);
+			ap_rputs("The application's Passengerfile.json is invalid. "
+				"Please see the web server error log for details.", r);
+			P_ERROR("Cannot autodetect the application type: " << message);
+			return OK;
+		}
+	};
+
 	struct RequestNote {
 		DirectoryMapper mapper;
 		DirConfig *config;
@@ -453,6 +476,21 @@ private:
 		} catch (const DocumentRootDeterminationError &e) {
 			ReleaseableScopedPointer<RequestNote> note(new RequestNote(mapper, config));
 			note.get()->errorReport = new ReportDocumentRootDeterminationError(e);
+			apr_pool_userdata_set(note.release(), "Phusion Passenger",
+				RequestNote::cleanup, r->pool);
+			return true;
+		} catch (const RuntimeException &e) {
+			// Thrown by parseAppLocalConfigFile(). Must not escape this hook,
+			// or the Apache child process aborts.
+			ReleaseableScopedPointer<RequestNote> note(new RequestNote(mapper, config));
+			note.get()->errorReport = new ReportAppLocalConfigError(e.what());
+			apr_pool_userdata_set(note.release(), "Phusion Passenger",
+				RequestNote::cleanup, r->pool);
+			return true;
+		} catch (const SecurityException &e) {
+			// Thrown by parseAppLocalConfigFile(), see above.
+			ReleaseableScopedPointer<RequestNote> note(new RequestNote(mapper, config));
+			note.get()->errorReport = new ReportAppLocalConfigError(e.what());
 			apr_pool_userdata_set(note.release(), "Phusion Passenger",
 				RequestNote::cleanup, r->pool);
 			return true;

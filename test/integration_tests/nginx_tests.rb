@@ -554,6 +554,41 @@ describe 'Phusion Passenger for Nginx' do
     end
   end
 
+  describe 'secure header injection via Passengerfile.json' do
+    before :all do
+      create_nginx_controller
+      @server = "http://1.passenger.test:#{@nginx.port}"
+      # A generic app (no startup file that Passenger recognizes) with no
+      # passenger_app_type or passenger_app_start_command, so the start
+      # command is autodetected from Passengerfile.json.
+      @stub = NodejsStub.new('node')
+      FileUtils.mv("#{@stub.app_root}/app.js", "#{@stub.app_root}/boot.js")
+      @nginx.add_server do |server|
+        server[:server_name] = '1.passenger.test'
+        server[:root]        = "#{@stub.full_app_root}/public"
+      end
+      @nginx.start
+    end
+
+    after :all do
+      @stub.destroy
+      @nginx.stop if @nginx
+    end
+
+    it 'refuses a Passengerfile.json app_start_command containing CR or LF' do
+      # Without protection, the CRLF would inject a secure header that makes
+      # the Core append the app's output to injected_marker.
+      marker = "#{@stub.full_app_root}/injected_marker"
+      File.write("#{@stub.app_root}/Passengerfile.json",
+        '{ "app_start_command": "node boot.js\\u000d\\u000a' \
+        "!~PASSENGER_APP_LOG_FILE: #{marker}\" }")
+      start_web_server_if_necessary
+      response = get_response('/')
+      response.code.should == '500'
+      File.exist?(marker).should be_falsey
+    end
+  end
+
   ##### Helper methods #####
 
   def start_web_server_if_necessary

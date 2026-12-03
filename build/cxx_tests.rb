@@ -133,6 +133,8 @@ TEST_CXX_OBJECTS = {
     "test/cxx/VariantMapTest.cpp",
   "#{TEST_OUTPUT_DIR}cxx/DateParsingTest.o" =>
     "test/cxx/DateParsingTest.cpp",
+  "#{TEST_OUTPUT_DIR}cxx/AppLocalConfigFileUtilsTest.o" =>
+    "test/cxx/AppLocalConfigFileUtilsTest.cpp",
   "#{TEST_OUTPUT_DIR}cxx/UtilsTest.o" =>
     "test/cxx/UtilsTest.cpp",
   "#{TEST_OUTPUT_DIR}cxx/StrIntTools/StrIntUtilsTest.o" =>

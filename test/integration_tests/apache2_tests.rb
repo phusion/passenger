@@ -708,6 +708,39 @@ describe 'Apache 2 module' do
     end
   end
 
+  describe 'secure header injection via Passengerfile.json' do
+    before :all do
+      create_apache2_controller
+      @server = "http://1.passenger.test:#{@apache2.port}"
+      # A generic app (no startup file that Passenger recognizes) with no
+      # PassengerAppType or PassengerAppStartCommand, so the start command is
+      # autodetected from Passengerfile.json.
+      @stub = NodejsStub.new('node')
+      FileUtils.mv("#{@stub.app_root}/app.js", "#{@stub.app_root}/boot.js")
+      @apache2 << 'PassengerMaxPoolSize 1'
+      @apache2.set_vhost('1.passenger.test', "#{@stub.full_app_root}/public")
+      @apache2.start
+    end
+
+    after :all do
+      @stub.destroy
+      @apache2.stop if @apache2
+    end
+
+    it 'refuses a Passengerfile.json app_start_command containing CR or LF' do
+      # Without protection, the CRLF would inject a secure header that makes
+      # the Core append the app's output to injected_marker.
+      marker = "#{@stub.full_app_root}/injected_marker"
+      File.write("#{@stub.app_root}/Passengerfile.json",
+        '{ "app_start_command": "node boot.js\\u000d\\u000a' \
+        "!~PASSENGER_APP_LOG_FILE: #{marker}\" }")
+      start_web_server_if_necessary
+      response = get_response('/')
+      response.code.should == '500'
+      File.exist?(marker).should be_falsey
+    end
+  end
+
   ##### Helper methods #####
 
   def start_web_server_if_necessary

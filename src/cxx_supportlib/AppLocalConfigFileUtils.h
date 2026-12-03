@@ -125,6 +125,16 @@ parseAppLocalConfigFile(const StaticString appRoot) {
 	if (config.isMember("app_start_command")) {
 		if (config["app_start_command"].isString()) {
 			result.appStartCommand = config["app_start_command"].asString();
+			// The Apache and Nginx modules forward this value to the Core as a
+			// line in a CRLF-delimited header block, in which the Core trusts
+			// secure ("!~") headers. This file is owned by the app's user, so
+			// CR or LF (or NUL) here would let that user inject secure headers
+			// that the Core acts on as root, e.g. PASSENGER_APP_LOG_FILE.
+			if (result.appStartCommand.find_first_of(string("\r\n\0", 3)) != string::npos) {
+				throw RuntimeException("Config file " + path
+					+ " is not valid: key 'app_start_command' must not contain"
+					" CR, LF or NUL characters");
+			}
 		} else {
 			throw RuntimeException("Config file " + path
 				+ " is not valid: key 'app_start_command' must be a boolean");
