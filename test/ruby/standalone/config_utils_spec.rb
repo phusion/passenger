@@ -32,13 +32,18 @@ describe ConfigUtils do
 
     # The files that these tests create are owned by the (non-root) user
     # running the tests. These helpers pretend that Passenger Standalone runs
-    # as root, and optionally that the file is owned by root.
+    # as root, and that this user is as trusted as root.
     def pretend_running_as_root
       allow(Process).to receive(:euid).and_return(0)
     end
 
-    def pretend_file_owned_by_root
-      allow_any_instance_of(File::Stat).to receive(:uid).and_return(0)
+    def trust_test_user
+      allow(ConfigUtils).to receive(:find_dir_modifiable_by_others).
+        and_wrap_original { |m, path, uids, gids| m.call(path, uids + [ Process.uid ], gids) }
+      allow(ConfigUtils).to receive(:path_stat_modifiable_by_others?).
+        and_wrap_original do |m, stat, uids, gids, is_parent|
+          m.call(stat, uids + [ Process.uid ], gids, is_parent)
+        end
     end
 
     context 'when running as root' do
@@ -46,87 +51,129 @@ describe ConfigUtils do
         pretend_running_as_root
       end
 
-      it 'refuses privileged options from a file not owned by root' do
-        write_config('nginx_bin' => '/home/app/evil', 'log_file' => '/etc/cron.d/x',
-          'port' => 3001)
+      it 'refuses a file not owned by root, whatever options it sets' do
+        write_config('port' => 3001)
         expect { load_config }.to raise_error(ConfigUtils::ConfigLoadError,
-          /nginx_bin, log_file.*owned by root/m)
+          /refusing to load .*Passengerfile.json: the file itself/)
       end
 
-      it 'refuses unknown options from a file not owned by root' do
-        # Unknown options are still passed on, and the Nginx config template
-        # uses some of them.
-        write_config('spawn_dir' => '/etc')
-        expect { load_config }.to raise_error(ConfigUtils::ConfigLoadError, /spawn_dir/)
+      it 'refuses a root-owned file that others can write to' do
+        trust_test_user
+        File.chmod(0o755, @app_dir)
+        write_config({ 'port' => 3001 }, 0o646)
+        expect { load_config }.to raise_error(ConfigUtils::ConfigLoadError, /the file itself/)
       end
 
-      it 'refuses privileged options from a root-owned file that others can write to' do
-        pretend_file_owned_by_root
-        write_config({ 'nginx_bin' => '/home/app/evil' }, 0664)
-        expect { load_config }.to raise_error(ConfigUtils::ConfigLoadError, /nginx_bin/)
+      it 'refuses a root-owned file in a directory that others can modify' do
+        trust_test_user
+        File.chmod(0o757, @app_dir)
+        write_config('port' => 3001)
+        expect { load_config }.to raise_error(ConfigUtils::ConfigLoadError,
+          /#{Regexp.escape @app_dir} can be modified/)
       end
 
-      it 'accepts other options from a file not owned by root' do
-        write_config('port' => 3001, 'ruby' => '/usr/bin/ruby3.2',
-          'envvars' => { 'FOO' => 'bar' })
-        load_config.should include(port: 3001, ruby: '/usr/bin/ruby3.2',
-          envvars: { 'FOO' => 'bar' })
-      end
-
-      it 'accepts privileged options from a root-owned file that only root can write to' do
-        pretend_file_owned_by_root
+      it 'accepts a file that only root controls' do
+        trust_test_user
+        File.chmod(0o755, @app_dir)
         write_config('nginx_bin' => '/usr/sbin/nginx', 'log_file' => '/var/log/app.log')
         load_config.should include(nginx_bin: '/usr/sbin/nginx',
           log_file: '/var/log/app.log')
       end
     end
 
-    it 'accepts privileged options when not running as root' do
+    it 'accepts any file when not running as root' do
       allow(Process).to receive(:euid).and_return(Process.uid == 0 ? 1000 : Process.uid)
-      write_config('nginx_bin' => '/usr/sbin/nginx')
+      write_config({ 'nginx_bin' => '/usr/sbin/nginx' }, 0o666)
       load_config.should include(nginx_bin: '/usr/sbin/nginx')
     end
   end
 end
 
-describe ConfigUtils, '.find_dir_modifiable_by_user' do
-  # These tests run as a normal user, so they use that user as the "app user".
-  let(:username) { Etc.getpwuid(Process.uid).name }
+describe ConfigUtils, '.find_dir_modifiable_by_others' do
+  # These tests run as a normal user, so they trust that user as well as root
+  # (who owns the temp dir's ancestors).
+  let(:trusted_uids) { [ 0, Process.uid ] }
 
   before :each do
-    @user_dir = Dir.mktmpdir('user-')
+    @dir = Dir.mktmpdir('pathcheck-')
+    File.chmod(0o755, @dir)
   end
 
   after :each do
-    FileUtils.rm_rf(@user_dir)
+    FileUtils.rm_rf(@dir)
   end
 
-  def find(path)
-    ConfigUtils.find_dir_modifiable_by_user(path, username)
+  def find(path, uids: trusted_uids, gids: [ 0 ])
+    ConfigUtils.find_dir_modifiable_by_others(path, uids, gids)
   end
 
-  it "returns the file's directory if the user owns it" do
-    find("#{@user_dir}/passenger.log").should == @user_dir
+  def mkdir(path, mode)
+    Dir.mkdir(path)
+    File.chmod(mode, path)
   end
 
-  it 'returns an ancestor directory that the user owns' do
-    find("#{@user_dir}/does/not/exist/passenger.log").should == @user_dir
+  it 'returns nil if only trusted users can modify the directories' do
+    mkdir("#{@dir}/a", 0o755)
+    find("#{@dir}/a/x.log").should be_nil
+  end
+
+  it 'returns a directory that an untrusted user owns' do
+    mkdir("#{@dir}/a", 0o755)
+    find("#{@dir}/a/x.log", uids: [ 0 ]).should == "#{@dir}/a"
+  end
+
+  it 'returns an ancestor directory that is writable by an untrusted group' do
+    mkdir("#{@dir}/a", 0o775)
+    mkdir("#{@dir}/a/b", 0o755)
+    find("#{@dir}/a/b/x.log").should == "#{@dir}/a"
+  end
+
+  it 'accepts a directory that is writable by a trusted group' do
+    mkdir("#{@dir}/a", 0o775)
+    find("#{@dir}/a/x.log", gids: [ 0, File.stat("#{@dir}/a").gid ]).should be_nil
+  end
+
+  it 'returns a world-writable ancestor directory' do
+    mkdir("#{@dir}/a", 0o757)
+    mkdir("#{@dir}/a/b", 0o755)
+    find("#{@dir}/a/b/x.log").should == "#{@dir}/a"
+  end
+
+  it 'treats sticky world-writable directories as safe, except as the parent' do
+    mkdir("#{@dir}/a", 0o1777)
+    mkdir("#{@dir}/a/b", 0o755)
+    find("#{@dir}/a/b/x.log").should be_nil
+    # Others can't replace entries they don't own in the parent, but can
+    # create the file name first, as a symlink.
+    find("#{@dir}/a/x.log").should == "#{@dir}/a"
   end
 
   it 'checks the directories that a symlink in the path goes through' do
-    File.symlink('/usr/share', "#{@user_dir}/link")
-    find("#{@user_dir}/link/passenger.log").should == @user_dir
+    mkdir("#{@dir}/safe", 0o755)
+    mkdir("#{@dir}/unsafe", 0o757)
+    mkdir("#{@dir}/unsafe/target", 0o755)
+    File.symlink("#{@dir}/unsafe/target", "#{@dir}/safe/link")
+    find("#{@dir}/safe/link/x.log").should == "#{File.realpath(@dir)}/unsafe"
+  end
+
+  it 'checks the directories of the target if the file itself is a symlink' do
+    mkdir("#{@dir}/safe", 0o755)
+    mkdir("#{@dir}/unsafe", 0o757)
+    File.write("#{@dir}/unsafe/x.log", '')
+    File.symlink("#{@dir}/unsafe/x.log", "#{@dir}/safe/x.log")
+    find("#{@dir}/safe/x.log").should == "#{File.realpath(@dir)}/unsafe"
+  end
+end
+
+describe ConfigUtils, '.find_dir_modifiable_by_non_root' do
+  it 'returns a sticky world-writable directory if it is the parent' do
+    ConfigUtils.find_dir_modifiable_by_non_root('/tmp/passenger.log').should == '/tmp'
   end
 
   it 'returns nil if only root can modify the directories' do
-    skip 'requires /usr/share to be owned by root' if File.stat('/usr/share').uid != 0
-    find('/usr/share/passenger.log').should be_nil
-  end
-
-  it 'returns a sticky world-writable directory if it is the parent' do
-    # The user can't replace others' entries there, but can create the file
-    # name first, as a symlink.
-    find('/tmp/passenger.log').should == '/tmp'
+    skip 'requires /usr/share to be root-controlled' if
+      File.stat('/usr/share').uid != 0 || File.stat('/usr').uid != 0
+    ConfigUtils.find_dir_modifiable_by_non_root('/usr/share/passenger.log').should be_nil
   end
 end
 

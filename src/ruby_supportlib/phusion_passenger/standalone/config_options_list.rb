@@ -79,15 +79,6 @@ PhusionPassenger.require_passenger_lib 'platform_info/ruby'
 #   Has no meaing if :type is not :integer.
 #   This value is used by the default CLI parser to check whether the
 #   passed argument is acceptable.
-#
-# - :privileged
-#   (default: false)
-#   Set this if the option makes Passenger Standalone, when running as root,
-#   run, load, read or write something that the option value names (such as
-#   a binary, a template or a file path), or choose which user to run as. The
-#   app's Passengerfile.json may then only set it if root controls that file.
-#   See ConfigUtils.check_privileged_options! for the rationale. Consider
-#   this for every new option.
 
 module PhusionPassenger
 
@@ -113,7 +104,6 @@ module PhusionPassenger
       },
       {
         name: :socket_file,
-        privileged: true,
         type: :path,
         type_desc: 'FILE',
         cli: '--socket',
@@ -162,21 +152,18 @@ module PhusionPassenger
       },
       {
         name: :user,
-        privileged: true,
         type_desc: 'USERNAME',
         desc: "User to run as. Ignored unless\n" \
                       'running as root',
       },
       {
         name: :log_file,
-        privileged: true,
         type: :path,
         desc: "Where to write log messages. Default:\n" \
                       'console, or /dev/null when daemonized',
       },
       {
         name: :pid_file,
-        privileged: true,
         type: :path,
         desc: 'Where to store the PID file',
       },
@@ -188,13 +175,11 @@ module PhusionPassenger
       },
       {
         name: :instance_registry_dir,
-        privileged: true,
         type: :path,
         desc: 'Use the given instance registry directory',
       },
       {
         name: :data_buffer_dir,
-        privileged: true,
         type: :path,
         desc: 'Use the given data buffer directory',
       },
@@ -306,7 +291,6 @@ module PhusionPassenger
       },
       {
         name: :custom_error_page,
-        privileged: true,
         type: :path,
         desc: 'Path to html file to use for Passenger generated error pages',
       },
@@ -550,7 +534,6 @@ module PhusionPassenger
     NGINX_ENGINE_CONFIG_SPECS = [
       {
         name: :nginx_bin,
-        privileged: true,
         type: :path,
         type_desc: 'FILENAME',
         desc: 'Nginx binary to use as core',
@@ -564,7 +547,6 @@ module PhusionPassenger
       },
       {
         name: :nginx_tarball,
-        privileged: true,
         type: :path,
         type_desc: 'FILENAME',
         desc: "If Nginx needs to be installed, then the\n" \
@@ -573,7 +555,6 @@ module PhusionPassenger
       },
       {
         name: :nginx_config_template,
-        privileged: true,
         type: :path,
         type_desc: 'FILENAME',
         desc: "The template to use for generating the\n" \
@@ -635,7 +616,6 @@ module PhusionPassenger
       },
       {
         name: :ctls,
-        privileged: true,
         type: :array,
         type_desc: 'NAME=VALUE',
         default: [],
@@ -649,7 +629,6 @@ module PhusionPassenger
       },
       {
         name: :binaries_url_root,
-        privileged: true,
         type_desc: 'URL',
         desc: "If Nginx needs to be installed, then the\n" \
                       "specified URL will be checked for binaries\n" \

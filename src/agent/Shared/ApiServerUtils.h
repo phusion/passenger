@@ -71,8 +71,6 @@
 #include <ServerKit/HeaderTable.h>
 #include <LoggingKit/LoggingKit.h>
 #include <LoggingKit/Context.h>
-#include <FileTools/PathSecurityCheck.h>
-#include <SystemTools/UserDatabase.h>
 #include <Utils.h>
 #include <IOTools/IOUtils.h>
 #include <IOTools/BufferedIO.h>
@@ -665,31 +663,6 @@ apiServerProcessShutdown(Server *server, Client *client, Request *req) {
 	}
 }
 
-/**
- * Returns the user that must not be able to modify the log file's directory
- * (or a directory above it) when an agent running as root reopens the log
- * file, or the empty string if there is no such user. See
- * apiServerProcessReopenLogs().
- *
- * With user switching off (as in Passenger Standalone) all apps run as the
- * default user, so that is the user to protect against, unless it is root.
- * With user switching on, apps run as many different users, and the log file
- * location is chosen by the web server administrator.
- */
-inline string
-determineUntrustedLogFileUser(bool userSwitching, const string &defaultUser) {
-	if (userSwitching) {
-		return string();
-	}
-	OsUser user;
-	if (lookupSystemUserByName(defaultUser, user) && user.pwd.pw_uid == 0) {
-		return string();
-	}
-	// If the user doesn't exist then the check in apiServerProcessReopenLogs()
-	// fails, which refuses to reopen: the safe choice.
-	return defaultUser;
-}
-
 template<typename Server, typename Client, typename Request>
 inline void
 apiServerRespondWithInsecureLogFileLocation(Server *server, Client *client,
@@ -708,14 +681,10 @@ apiServerRespondWithInsecureLogFileLocation(Server *server, Client *client,
 
 /**
  * Reopens the log file by path, for example after log rotation. When the agent
- * runs as root, then `server->untrustedLogFileUser` (see
- * determineUntrustedLogFileUser()) must not be able to modify the log file's
- * directory or a directory above it. Otherwise that user could have replaced
- * the log file with a symlink, and make root append to any file.
- *
- * Passenger Standalone checks this at startup and `passenger-config
- * reopen-logs` checks it too, but permissions may have changed since startup,
- * and the reopen API can also be called directly.
+ * runs as root, LoggingKit refuses to reopen a log file whose location a
+ * non-root user could modify (see checkPathSafeForRootWrite()), because that
+ * user could have replaced the log file with a symlink, and make root append
+ * to any file. Permissions may have changed since startup.
  */
 template<typename Server, typename Client, typename Request>
 inline void
@@ -737,32 +706,6 @@ apiServerProcessReopenLogs(Server *server, Client *client, Request *req) {
 			return;
 		}
 
-		if (geteuid() == 0 && !server->untrustedLogFileUser.empty()) {
-			string path = config["target"]["path"].asString();
-			string dir;
-			try {
-				dir = findDirModifiableByUser(path, server->untrustedLogFileUser);
-			} catch (const std::exception &e) {
-				apiServerRespondWithInsecureLogFileLocation(server, client, req, headers,
-					"Refusing to reopen the log file " + path + ": cannot check whether"
-					" user '" + server->untrustedLogFileUser + "' can modify its"
-					" location: " + e.what());
-				return;
-			}
-			if (!dir.empty()) {
-				P_ERROR("Refusing to reopen the log file " << path << ": user '"
-					<< server->untrustedLogFileUser << "' can modify " << dir);
-				apiServerRespondWithInsecureLogFileLocation(server, client, req, headers,
-					"Refusing to reopen the log file " + path + ": user '"
-					+ server->untrustedLogFileUser + "' can modify " + dir
-					+ ", so that user could redirect root's writes to the log file"
-					" to any file. Please move the log file to a location that user '"
-					+ server->untrustedLogFileUser + "' cannot modify, or fix the"
-					" permissions of " + dir + ".");
-				return;
-			}
-		}
-
 		LoggingKit::ConfigChangeRequest configReq;
 		vector<ConfigKit::Error> errors;
 		bool ok;
@@ -774,6 +717,11 @@ apiServerProcessReopenLogs(Server *server, Client *client, Request *req) {
 			updates["target"] = config["target"]["path"];
 			ok = LoggingKit::context->prepareConfigChange(updates,
 				errors, configReq);
+		} catch (const SecurityException &e) {
+			P_ERROR("Cannot reopen log files: " << e.what());
+			apiServerRespondWithInsecureLogFileLocation(server, client, req, headers,
+				string("Cannot reopen log files: ") + e.what());
+			return;
 		} catch (const SystemException &e) {
 			unsigned int bufsize = 2048;
 			char *message = (char *) psg_pnalloc(req->pool, bufsize);

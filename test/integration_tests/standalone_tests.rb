@@ -489,7 +489,7 @@ describe 'Passenger Standalone' do
     end
   end
 
-  describe 'when started as root with --user' do
+  describe 'when started as root' do
     # The app's user controls the app directory, which is where the PID and
     # log files go by default. With a symlink there, that user could make
     # root write the log (which contains the app's output) to any file.
@@ -525,18 +525,43 @@ describe 'Passenger Standalone' do
       FileUtils.rm_rf(@state_dir) if @state_dir
     end
 
-    def start(extra_args = '')
+    def start(extra_args = '', user: @app_user)
+      user_arg = user ? "--user #{Shellwords.escape user}" : ''
       output = `#{@env} passenger start #{Shellwords.escape @app_dir} --engine builtin \
-        --user #{Shellwords.escape @app_user} -p 4124 -d \
+        #{user_arg} -p 4124 -d \
         --disable-security-update-check --disable-anonymous-telemetry #{extra_args} 2>&1`
       [ output, $?.exitstatus ]
     end
 
-    it 'refuses to write the log file to a directory that the user can modify' do
+    it 'refuses to write the PID and log file to a directory that a non-root user can modify' do
       output, status = start
       status.should_not == 0
-      output.should include("user '#{@app_user}' can modify #{@app_dir}")
+      output.should include("#{@app_dir} can be modified by users other than root")
       File.read(@victim).should == "ORIGINAL\n"
+    end
+
+    it 'refuses such locations without --user too' do
+      output, status = start(user: nil)
+      status.should_not == 0
+      output.should include("#{@app_dir} can be modified by users other than root")
+      File.read(@victim).should == "ORIGINAL\n"
+    end
+
+    it 'refuses a Passengerfile.json that a non-root user can modify, whatever it sets' do
+      File.write("#{@app_dir}/Passengerfile.json", JSON.generate('port' => 4124))
+      FileUtils.chown(@app_user, nil, "#{@app_dir}/Passengerfile.json")
+      output, status = start("--pid-file #{@root_dir}/passenger.pid " \
+        "--log-file #{@root_dir}/passenger.log")
+      status.should_not == 0
+      output.should include("refusing to load #{@app_dir}/Passengerfile.json")
+    end
+
+    it 'refuses a root-owned Passengerfile.json in a directory that a non-root user can modify' do
+      File.write("#{@app_dir}/Passengerfile.json", JSON.generate('port' => 4124))
+      output, status = start("--pid-file #{@root_dir}/passenger.pid " \
+        "--log-file #{@root_dir}/passenger.log")
+      status.should_not == 0
+      output.should include("#{@app_dir} can be modified by users other than root")
     end
 
     it 'starts if the PID and log file are in a directory that only root can modify' do
@@ -563,7 +588,7 @@ describe 'Passenger Standalone' do
 
       output = `#{@env} passenger-config reopen-logs 2>&1`
       $?.exitstatus.should_not == 0
-      output.should include("user '#{@app_user}' can modify #{log_dir}")
+      output.should include("#{log_dir} can be modified by users other than root")
       File.read(@victim).should == "ORIGINAL\n"
     ensure
       FileUtils.rm_rf(log_dir) if log_dir
@@ -609,7 +634,7 @@ describe 'Passenger Standalone' do
     # `passenger-config reopen-logs` usually runs as root (from logrotate) and
     # makes root reopen the log file by path. This test runs as a normal user,
     # so it makes passenger-config believe that it runs as root. The agents
-    # really run as the test user, who is also the app user here.
+    # really run as the test user.
     before :each do
       # Not in the default temp dir: on macOS that's a long path under
       # /var/folders, which makes the instance directory's Unix socket paths
@@ -627,11 +652,8 @@ describe 'Passenger Standalone' do
       File.write(@victim, "ORIGINAL\n")
       File.write("#{@tmpdir}/fake_root.rb", "def Process.euid; 0; end\n")
 
-      # The app user is normally set with --user, but as a normal user that
-      # makes the temp dir toucher fail. This sets the same agent option.
-      @user = Etc.getpwuid(Process.uid).name
       capture_output("#{@env} passenger start #{Shellwords.escape @app_dir} " \
-        "--engine builtin --ctl default_user=#{Shellwords.escape @user} -p 4127 -d " \
+        '--engine builtin -p 4127 -d ' \
         '--disable-security-update-check --disable-anonymous-telemetry')
     end
 
@@ -640,7 +662,7 @@ describe 'Passenger Standalone' do
       FileUtils.rm_rf(@tmpdir)
     end
 
-    it 'refuses to reopen a log file in a directory that the app user can modify' do
+    it 'refuses to reopen a log file in a directory that a non-root user can modify' do
       wait_until_started(@tmpdir)
       File.rename(@log_file, "#{@log_file}.1")
       File.symlink(@victim, @log_file)
@@ -648,7 +670,7 @@ describe 'Passenger Standalone' do
       output = `#{@env} RUBYOPT=-r#{Shellwords.escape @tmpdir}/fake_root.rb \
         passenger-config reopen-logs 2>&1`
       $?.exitstatus.should_not == 0
-      output.should include("user '#{@user}' can modify #{@app_dir}/log")
+      output.should include("#{@app_dir}/log can be modified by users other than root")
       File.read(@victim).should == "ORIGINAL\n"
     end
   end

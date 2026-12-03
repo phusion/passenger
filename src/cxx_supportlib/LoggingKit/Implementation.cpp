@@ -55,6 +55,7 @@
 #include <LoggingKit/Context.h>
 #include <ConfigKit/ConfigKit.h>
 #include <FileTools/PathManip.h>
+#include <FileTools/PathSecurityCheck.h>
 #include <Utils.h>
 #include <StrIntTools/StrIntUtils.h>
 #include <SystemTools/SystemTime.h>
@@ -764,6 +765,15 @@ Schema::Schema() {
 }
 
 
+// Whether ConfigRealization opens the given (normalized) target by path.
+static bool
+targetIsOpenedByPath(const Json::Value &target) {
+	return !target.isNull()
+		&& !target.isMember("stderr")
+		&& target["fd"].isNull()
+		&& !target["stderr"].asBool();
+}
+
 ConfigRealization::ConfigRealization(const ConfigKit::Store &store)
 	: level(parseLevel(store["level"].asString())),
 	  appOutputLogLevel(parseLevel(store["app_output_log_level"].asString())),
@@ -771,6 +781,16 @@ ConfigRealization::ConfigRealization(const ConfigKit::Store &store)
 	  finalized(false),
 	  disableLogPrefix(store["disable_log_prefix"].asBool())
 {
+	// The agents usually run as root, and (re)open the log files by path.
+	// Check both before opening either, so that a refusal doesn't leak an fd.
+	if (targetIsOpenedByPath(store["target"])) {
+		checkPathSafeForRootWrite(store["target"]["path"].asString(), "log file");
+	}
+	if (targetIsOpenedByPath(store["file_descriptor_log_target"])) {
+		checkPathSafeForRootWrite(store["file_descriptor_log_target"]["path"].asString(),
+			"file descriptor log file");
+	}
+
 	if (store["target"].isMember("stderr")) {
 		targetType = STDERR_TARGET;
 		targetFd = STDERR_FILENO;

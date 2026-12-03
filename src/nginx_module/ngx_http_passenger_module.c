@@ -51,6 +51,7 @@
 #include "ngx_http_passenger_module.h"
 #include "Configuration.h"
 #include "cxx_supportlib/Constants.h"
+#include "cxx_supportlib/FileTools/PathSecurityCheckCBindings.h"
 #include "cxx_supportlib/vendor-modified/modp_b64.cpp" /* File is C compatible. */
 #include "cxx_supportlib/vendor-modified/modp_b64_strict_aliasing.cpp" /* File is C compatible. */
 
@@ -230,6 +231,39 @@ starting_watchdog_after_fork(void *_data, void *_params) {
 }
 
 /**
+ * Nginx runs this as root, so whoever can modify a directory on the way to
+ * the log file could redirect this write to any file through a symlink.
+ * Returns whether that is not the case. The watchdog checks this too, and
+ * refuses to start if the location is unsafe; this check only prevents the
+ * write that happens before that.
+ */
+static int
+is_log_file_location_safe(AfterForkData *data, const char *path) {
+    char *dir, *error;
+
+    if (geteuid() != 0) {
+        return 1;
+    }
+
+    dir = psg_find_dir_modifiable_by_non_root(path, &error);
+    if (error != NULL) {
+        ngx_log_error(NGX_LOG_ALERT, data->cycle->log, 0,
+            "cannot check whether the " PROGRAM_NAME " log file %s is in a safe"
+            " location, so not opening it during Nginx startup: %s", path, error);
+        free(error);
+        return 0;
+    } else if (dir != NULL) {
+        ngx_log_error(NGX_LOG_ALERT, data->cycle->log, 0,
+            "not opening the " PROGRAM_NAME " log file %s: %s can be modified by"
+            " users other than root", path, dir);
+        free(dir);
+        return 0;
+    } else {
+        return 1;
+    }
+}
+
+/**
  * This function provides a file descriptor that will be used
  * to redirect stderr to after the upcoming fork. This prevents
  * EIO errors on Linux if the user disconnects from the console
@@ -248,6 +282,9 @@ open_log_file_for_after_forking(AfterForkData *data, PsgJsonValue *log_target) {
         ngx_log_error(NGX_LOG_ALERT, data->cycle->log, 0,
             "no " PROGRAM_NAME " log file configured, discarding log output");
         fd = -1;
+    } else if (!is_log_file_location_safe(data, psg_json_value_as_cstr(log_target_path))) {
+        fd = -1;
+        log_target_path = NULL;
     } else {
         fd = open(psg_json_value_as_cstr(log_target_path),
             O_WRONLY | O_APPEND | O_CREAT, 0644);

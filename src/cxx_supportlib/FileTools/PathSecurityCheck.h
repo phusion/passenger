@@ -37,14 +37,31 @@ using namespace std;
 
 
 /**
+ * Returns the groups that may have write access to directories that a root
+ * process relies on: root (gid 0), and wheel, adm and syslog if they exist.
+ * These are system groups that only administrators are in. Trusting them keeps
+ * common system directories usable, such as Ubuntu's /var/log, which is owned
+ * by group syslog and writable by it.
+ *
+ * Mirrors `ConfigUtils.trusted_system_gids` in Passenger Standalone.
+ *
+ * @throws SystemException
+ */
+vector<gid_t> getTrustedSystemGroups();
+
+/**
  * Checks whether the given path is secure for use by a root process.
  * This is done by checking whether the path itself, as well as any of the
- * parent directories, can only be written to by root. Returns whether the
- * path is deemed secure.
+ * parent directories, can only be written to by root or by one of the
+ * getTrustedSystemGroups(). Returns whether the path is deemed secure.
  *
  * If a non-root user can write to any of the directories in the path then that
  * user can cause the root proces to read an arbitrary file. That file can even
  * be one that is not owned by said user, through the use of symlinks.
+ *
+ * Unlike findDirModifiableByNonRoot(), this treats sticky directories as safe
+ * everywhere, because it is meant for directories in which root only creates
+ * entries with unpredictable names (such as the instance registry dir).
  *
  * Checking is done according to normal Unix permissions. ACLs and systems like
  * SELinux are not taken into consideration. Also, if this function fails to
@@ -60,44 +77,56 @@ using namespace std;
  * Any errors that occur w.r.t. checking itself (e.g. stat() errors) are
  * outputted into `checkErrors`. This vector may become non-empty no matter
  * the result.
+ *
+ * @throws SystemException Looking up the trusted groups failed.
  */
 bool isPathProbablySecureForRootUse(const StaticString &path,
 	vector<string> &errors, vector<string> &checkErrors);
 
 /**
- * Returns a directory through which the given user could make a process that
- * writes to `path` write to a different file instead, or the empty string if
- * there is none. The user can do that if they can modify the file's directory
- * or any directory above it: they can then put a symlink in place of the file
- * or of a directory on the way. For example, a root process that reopens a log
- * file in a directory owned by an app's user could be made to append to
- * /etc/ld.so.preload.
+ * Returns a directory through which someone other than the trusted users and
+ * groups could make a process that writes to `path` write to a different file
+ * instead, or the empty string if there is none. That is possible if they can
+ * modify the file's directory or any directory above it: they can then put a
+ * symlink in place of the file or of a directory on the way. For example, a
+ * root process that writes a log file in a directory owned by an app's user
+ * could be made to append to /etc/ld.so.preload.
  *
- * Unlike isPathProbablySecureForRootUse(), this only considers one user, so
- * that a directory such as /var/log, which may be writable by an unrelated
- * group, doesn't count. It mirrors `ConfigUtils.find_dir_modifiable_by_user`
- * in Passenger Standalone.
+ * A directory is safe if it is owned by one of `trustedUids`, and is only
+ * group-writable if its group is one of `trustedGids`, and is not
+ * world-writable. Sticky directories (such as /tmp) only protect entries that
+ * others don't own, so they are safe above the parent directory but not as the
+ * parent itself: there, others can create the file name first.
  *
  * Directories are checked both as written in `path` and after resolving
- * symlinks. Sticky directories (such as /tmp) only protect entries that the
- * user doesn't own, so they are safe above the parent directory but not as the
- * parent itself: there, the user can create the file name first. Directories
- * that can't be checked (e.g. because they don't exist) are skipped. Normal
- * Unix permissions are checked; ACLs are not.
+ * symlinks. Directories that can't be checked (e.g. because they don't exist)
+ * are skipped: a missing directory can only be created through its parent,
+ * which is checked. Normal Unix permissions are checked; ACLs are not.
  *
- * `gids` are the groups that the user is in.
+ * Production code uses findDirModifiableByNonRoot(). The trusted users and
+ * groups are parameters so that tests can run without root.
  */
-string findDirModifiableByUser(const StaticString &path, uid_t uid,
-	const vector<gid_t> &gids);
+string findDirModifiableByOthers(const StaticString &path,
+	const vector<uid_t> &trustedUids, const vector<gid_t> &trustedGids);
 
 /**
- * Like findDirModifiableByUser(path, uid, gids), but looks up the given user
- * and the groups that it is in.
+ * findDirModifiableByOthers() for root and getTrustedSystemGroups(). Mirrors
+ * `ConfigUtils.find_dir_modifiable_by_non_root` in Passenger Standalone.
  *
- * @throws RuntimeException The user doesn't exist.
  * @throws SystemException
  */
-string findDirModifiableByUser(const StaticString &path, const StaticString &username);
+string findDirModifiableByNonRoot(const StaticString &path);
+
+/**
+ * If this process runs as root, throws a SecurityException if a non-root user
+ * could redirect writes to `path` (see findDirModifiableByNonRoot()). Call
+ * this before a root process opens a log file or PID file by path.
+ * `description` names the file in the error message, e.g. "PID file".
+ *
+ * @throws SecurityException
+ * @throws SystemException
+ */
+void checkPathSafeForRootWrite(const StaticString &path, const StaticString &description);
 
 
 } // namespace Passenger

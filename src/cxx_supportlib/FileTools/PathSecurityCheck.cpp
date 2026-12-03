@@ -41,9 +41,31 @@
 namespace Passenger {
 
 
+template<typename T>
+static bool
+contains(const vector<T> &items, T item) {
+	return std::find(items.begin(), items.end(), item) != items.end();
+}
+
+vector<gid_t>
+getTrustedSystemGroups() {
+	static const char * const names[] = { "wheel", "adm", "syslog" };
+	vector<gid_t> result;
+	result.push_back(0);
+	for (unsigned int i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		OsGroup group;
+		if (lookupSystemGroupByName(names[i], group)) {
+			result.push_back(group.grp.gr_gid);
+		}
+	}
+	return result;
+}
+
+
 static bool
 isSinglePathProbablySecureForRootUse(const string &path,
-	vector<string> &errors, vector<string> &checkErrors)
+	const vector<gid_t> &trustedGids, vector<string> &errors,
+	vector<string> &checkErrors)
 {
 	struct stat s;
 	int ret;
@@ -69,7 +91,7 @@ isSinglePathProbablySecureForRootUse(const string &path,
 		return true;
 	}
 
-	if (s.st_mode & S_IWGRP) {
+	if ((s.st_mode & S_IWGRP) && !contains(trustedGids, s.st_gid)) {
 		errors.push_back(path + " is not secure: it can be modified by group "
 			+ lookupSystemGroupnameByGid(s.st_gid));
 		return false;
@@ -88,11 +110,12 @@ isPathProbablySecureForRootUse(const StaticString &path, vector<string> &errors,
 	vector<string> &checkErrors)
 {
 	string fullPath = absolutizePath(path);
+	vector<gid_t> trustedGids = getTrustedSystemGroups();
 	bool result = true;
 
 	while (!fullPath.empty() && fullPath != "/") {
-		result = isSinglePathProbablySecureForRootUse(fullPath, errors, checkErrors)
-			&& result;
+		result = isSinglePathProbablySecureForRootUse(fullPath, trustedGids,
+			errors, checkErrors) && result;
 		fullPath = extractDirName(fullPath);
 	}
 
@@ -101,8 +124,8 @@ isPathProbablySecureForRootUse(const StaticString &path, vector<string> &errors,
 
 
 static bool
-isDirModifiableByUser(const string &dir, uid_t uid, const vector<gid_t> &gids,
-	bool isParent)
+isDirModifiableByOthers(const string &dir, const vector<uid_t> &trustedUids,
+	const vector<gid_t> &trustedGids, bool isParent)
 {
 	struct stat s;
 	int ret;
@@ -116,21 +139,23 @@ isDirModifiableByUser(const string &dir, uid_t uid, const vector<gid_t> &gids,
 		return false;
 	}
 
-	if (s.st_uid == uid) {
+	if (!contains(trustedUids, s.st_uid)) {
 		return true;
 	}
 	bool writable =
-		((s.st_mode & S_IWGRP) && std::find(gids.begin(), gids.end(), s.st_gid) != gids.end())
+		((s.st_mode & S_IWGRP) && !contains(trustedGids, s.st_gid))
 		|| (s.st_mode & S_IWOTH);
 	return writable && (isParent || !(s.st_mode & S_ISVTX));
 }
 
 // Checks `parent` and the directories above it.
 static string
-findDirModifiableByUserFrom(string parent, uid_t uid, const vector<gid_t> &gids) {
+findDirModifiableByOthersFrom(string parent, const vector<uid_t> &trustedUids,
+	const vector<gid_t> &trustedGids)
+{
 	bool isParent = true;
 	while (true) {
-		if (isDirModifiableByUser(parent, uid, gids, isParent)) {
+		if (isDirModifiableByOthers(parent, trustedUids, trustedGids, isParent)) {
 			return parent;
 		}
 		if (parent == "/" || parent.empty()) {
@@ -142,49 +167,54 @@ findDirModifiableByUserFrom(string parent, uid_t uid, const vector<gid_t> &gids)
 }
 
 string
-findDirModifiableByUser(const StaticString &path, uid_t uid, const vector<gid_t> &gids) {
-	string parent = extractDirName(absolutizePath(path));
-	string result = findDirModifiableByUserFrom(parent, uid, gids);
+findDirModifiableByOthers(const StaticString &path,
+	const vector<uid_t> &trustedUids, const vector<gid_t> &trustedGids)
+{
+	string absPath = absolutizePath(path);
+	string parent = extractDirName(absPath);
+	string result = findDirModifiableByOthersFrom(parent, trustedUids, trustedGids);
 	if (!result.empty()) {
 		return result;
 	}
 
+	// If the file exists and is a symlink, then the directories of its
+	// target matter too.
 	string resolvedParent;
 	try {
-		resolvedParent = canonicalizePath(parent);
+		resolvedParent = extractDirName(canonicalizePath(absPath));
 	} catch (const FileSystemException &) {
-		// The parent doesn't exist (yet), so only its ancestors matter.
-		return string();
+		try {
+			resolvedParent = canonicalizePath(parent);
+		} catch (const FileSystemException &) {
+			// The parent doesn't exist (yet), so only its ancestors matter.
+			return string();
+		}
 	}
 	if (resolvedParent == parent) {
 		return string();
 	}
-	return findDirModifiableByUserFrom(resolvedParent, uid, gids);
+	return findDirModifiableByOthersFrom(resolvedParent, trustedUids, trustedGids);
 }
 
 string
-findDirModifiableByUser(const StaticString &path, const StaticString &username) {
-	OsUser user;
-	if (!lookupSystemUserByName(username, user)) {
-		throw RuntimeException("User '" + username + "' does not exist");
-	}
+findDirModifiableByNonRoot(const StaticString &path) {
+	return findDirModifiableByOthers(path, vector<uid_t>(1, 0), getTrustedSystemGroups());
+}
 
-	#ifdef __APPLE__
-		int groups[1024];
-	#else
-		gid_t groups[1024];
-	#endif
-	int ngroups = sizeof(groups) / sizeof(groups[0]);
-	if (getgrouplist(user.pwd.pw_name, user.pwd.pw_gid, groups, &ngroups) == -1) {
-		throw RuntimeException("Cannot look up the groups of user '" + username
-			+ "': the user is in too many groups");
+void
+checkPathSafeForRootWrite(const StaticString &path, const StaticString &description) {
+	if (geteuid() != 0) {
+		return;
 	}
-	vector<gid_t> gids;
-	for (int i = 0; i < ngroups; i++) {
-		gids.push_back((gid_t) groups[i]);
+	string dir = findDirModifiableByNonRoot(path);
+	if (!dir.empty()) {
+		throw SecurityException("Refusing to write the " + description + " "
+			+ path + " as root: " + dir + " can be modified by users other than"
+			" root, who could then redirect this write to any file through a"
+			" symlink. Please choose a location where every directory is owned"
+			" by root and not writable by others (group-writable only by group"
+			" root, wheel, adm or syslog), or fix the permissions of " + dir + ".");
 	}
-
-	return findDirModifiableByUser(path, user.pwd.pw_uid, gids);
 }
 
 

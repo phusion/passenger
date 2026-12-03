@@ -291,26 +291,24 @@ module PhusionPassenger
         ConfigUtils.find_pid_and_log_file(app_finder.execution_root, options)
       end
 
-      # When running as root with --user, root writes the PID and log file, but
-      # the app's user often controls the directory they are in (by default the
-      # app directory). That user could then redirect root's writes to any file
-      # with a symlink, so refuse such locations.
+      # When running as root, root writes the PID and log file by path (and
+      # with the Nginx engine, so does Nginx). Whoever can modify the directory
+      # they are in, or a directory above it, could redirect those writes to
+      # any file with a symlink. By default they are in the app directory,
+      # which the app's user often controls. So refuse such locations.
       def check_pid_and_log_file_locations
-        return if Process.euid != 0 || !@options[:user]
+        return if Process.euid != 0
 
         { pid_file: '--pid-file', log_file: '--log-file' }.each_pair do |option, switch|
-          begin
-            dir = ConfigUtils.find_dir_modifiable_by_user(@options[option], @options[:user])
-          rescue ArgumentError
-            abort "*** ERROR: user '#{@options[:user]}' does not exist."
-          end
+          dir = ConfigUtils.find_dir_modifiable_by_non_root(@options[option])
           next if dir.nil?
 
           abort "*** ERROR: #{PROGRAM_NAME} Standalone is running as root, and " \
-            "would write to #{@options[option]}. But user '#{@options[:user]}' " \
-            "can modify #{dir}, so that user could redirect this write to " \
-            "any file. Please use #{switch} to choose a location that " \
-            "user '#{@options[:user]}' cannot modify."
+            "would write to #{@options[option]}. But #{dir} can be modified by " \
+            "users other than root, who could redirect this write to any file. " \
+            "Please use #{switch} to choose a location where every directory " \
+            "is owned by root and not writable by others (group-writable only " \
+            "by group #{ConfigUtils::TRUSTED_SYSTEM_GROUP_NAMES.join(', ')})."
         end
       end
 

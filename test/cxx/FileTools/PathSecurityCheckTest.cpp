@@ -3,6 +3,8 @@
 #include <FileTools/PathManip.h>
 #include <FileTools/PathSecurityCheck.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <algorithm>
 
 using namespace Passenger;
 using namespace std;
@@ -20,6 +22,15 @@ namespace tut {
 	};
 
 	DEFINE_TEST_GROUP(FileTools_PathSecurityCheckTest);
+
+	static gid_t getFileGid(const string &path) {
+		struct stat s;
+		if (stat(path.c_str(), &s) == -1) {
+			int e = errno;
+			throw FileSystemException("Cannot stat", e, path);
+		}
+		return s.st_gid;
+	}
 
 	#define ONLY_RUN_AS_ROOT() \
 		do { \
@@ -59,13 +70,24 @@ namespace tut {
 			tmpPath + "/a is not secure: it can be modified by user"));
 	}
 
+	// Returns a gid that isn't one of getTrustedSystemGroups().
+	static gid_t untrustedGid() {
+		vector<gid_t> trusted = getTrustedSystemGroups();
+		gid_t gid = 1;
+		while (std::find(trusted.begin(), trusted.end(), gid) != trusted.end()) {
+			gid++;
+		}
+		return gid;
+	}
+
 	TEST_METHOD(3) {
-		set_test_name("It fails if parts of the path is group-writable");
+		set_test_name("It fails if parts of the path is writable by an untrusted group");
 		ONLY_RUN_AS_ROOT();
 
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rx,o=rx");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rwx,o=rx");
 		makeDirTree(tmpPath + "/a/b/c", "u=rwx,g=rx,o=rx");
+		chown((tmpPath + "/a/b").c_str(), 0, untrustedGid());
 
 		ensure("(1)", !isPathProbablySecureForRootUse(tmpPath + "/a/b/c",
 			errors, checkErrors));
@@ -106,76 +128,112 @@ namespace tut {
 	}
 
 
-	/***** findDirModifiableByUser() *****/
+	TEST_METHOD(6) {
+		set_test_name("It does not fail if parts of the path is writable by the root group");
+		ONLY_RUN_AS_ROOT();
 
-	// These tests run as a normal user. They pass a made-up uid that owns
-	// nothing, or the test user's own uid, as the user to check.
+		makeDirTree(tmpPath + "/a", "u=rwx,g=rx,o=rx");
+		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rwx,o=rx");
+		makeDirTree(tmpPath + "/a/b/c", "u=rwx,g=rx,o=rx");
+		chown((tmpPath + "/a/b").c_str(), 0, 0);
 
-	static uid_t otherUid() {
-		return getuid() + 12345;
+		ensure("(1)", isPathProbablySecureForRootUse(tmpPath + "/a/b/c",
+			errors, checkErrors));
+		ensure_equals("(2)", errors.size(), 0u);
+	}
+
+
+	/***** findDirModifiableByOthers() *****/
+
+	// These tests run as a normal user. They trust that user as well as root
+	// (who owns the ancestors of tmpPath), unless a test says otherwise.
+
+	static vector<uid_t> trustedUids() {
+		vector<uid_t> result;
+		result.push_back(0);
+		result.push_back(getuid());
+		return result;
+	}
+
+	static vector<gid_t> rootGroupOnly() {
+		return vector<gid_t>(1, 0);
 	}
 
 	TEST_METHOD(10) {
-		set_test_name("findDirModifiableByUser() returns nothing if the user can't modify any directory in the path");
+		set_test_name("findDirModifiableByOthers() returns nothing if only trusted users can modify the directories");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rx,o=rx");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rx,o=rx");
-		ensure_equals(findDirModifiableByUser(tmpPath + "/a/b/x.log",
-			otherUid(), vector<gid_t>()), "");
+		ensure_equals(findDirModifiableByOthers(tmpPath + "/a/b/x.log",
+			trustedUids(), rootGroupOnly()), "");
 	}
 
 	TEST_METHOD(11) {
-		set_test_name("findDirModifiableByUser() returns the parent directory if the user owns it");
+		set_test_name("findDirModifiableByOthers() returns a directory that an untrusted user owns");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rx,o=rx");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rx,o=rx");
-		ensure_equals(findDirModifiableByUser(tmpPath + "/a/b/x.log",
-			getuid(), vector<gid_t>()), tmpPath + "/a/b");
+		ensure_equals(findDirModifiableByOthers(tmpPath + "/a/b/x.log",
+			vector<uid_t>(1, 0), rootGroupOnly()), tmpPath + "/a/b");
 	}
 
 	TEST_METHOD(12) {
-		set_test_name("findDirModifiableByUser() returns an ancestor directory that is writable by a group of the user");
+		set_test_name("findDirModifiableByOthers() returns an ancestor directory that is writable by an untrusted group");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rwx,o=rx");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rx,o=rx");
-		vector<gid_t> gids;
-		gids.push_back(getgid());
-		ensure_equals("(1)", findDirModifiableByUser(tmpPath + "/a/b/x.log",
-			otherUid(), gids), tmpPath + "/a");
-		ensure_equals("(2) Groups that the user isn't in don't matter",
-			findDirModifiableByUser(tmpPath + "/a/b/x.log",
-				otherUid(), vector<gid_t>()), "");
+		ensure_equals("(1)", findDirModifiableByOthers(tmpPath + "/a/b/x.log",
+			trustedUids(), rootGroupOnly()), tmpPath + "/a");
+
+		vector<gid_t> gids = rootGroupOnly();
+		gids.push_back(getFileGid(tmpPath + "/a"));
+		ensure_equals("(2) Trusted groups may write",
+			findDirModifiableByOthers(tmpPath + "/a/b/x.log", trustedUids(), gids), "");
 	}
 
 	TEST_METHOD(13) {
-		set_test_name("findDirModifiableByUser() treats sticky world-writable directories as safe, except as the parent");
+		set_test_name("findDirModifiableByOthers() treats sticky world-writable directories as safe, except as the parent");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rwx,o=rwx,+t");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rx,o=rx");
-		ensure_equals("(1)", findDirModifiableByUser(tmpPath + "/a/b/x.log",
-			otherUid(), vector<gid_t>()), "");
-		// The user can't replace other users' entries in the parent, but
-		// can create the file name first, as a symlink.
-		ensure_equals("(2)", findDirModifiableByUser(tmpPath + "/a/x.log",
-			otherUid(), vector<gid_t>()), tmpPath + "/a");
+		ensure_equals("(1)", findDirModifiableByOthers(tmpPath + "/a/b/x.log",
+			trustedUids(), rootGroupOnly()), "");
+		// Others can't replace entries they don't own in the parent, but can
+		// create the file name first, as a symlink.
+		ensure_equals("(2)", findDirModifiableByOthers(tmpPath + "/a/x.log",
+			trustedUids(), rootGroupOnly()), tmpPath + "/a");
 	}
 
 	TEST_METHOD(14) {
-		set_test_name("findDirModifiableByUser() returns a world-writable ancestor directory");
+		set_test_name("findDirModifiableByOthers() returns a world-writable ancestor directory");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rx,o=rwx");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rx,o=rx");
-		ensure_equals(findDirModifiableByUser(tmpPath + "/a/b/x.log",
-			otherUid(), vector<gid_t>()), tmpPath + "/a");
+		ensure_equals(findDirModifiableByOthers(tmpPath + "/a/b/x.log",
+			trustedUids(), rootGroupOnly()), tmpPath + "/a");
+	}
+
+	static void makeSymlink(const string &target, const string &path) {
+		if (symlink(target.c_str(), path.c_str()) == -1) {
+			int e = errno;
+			throw FileSystemException("Cannot create symlink", e, path);
+		}
 	}
 
 	TEST_METHOD(15) {
-		set_test_name("findDirModifiableByUser() checks the directories that a symlink in the path goes through");
+		set_test_name("findDirModifiableByOthers() checks the directories that a symlink in the path goes through");
 		makeDirTree(tmpPath + "/safe", "u=rwx,g=rx,o=rx");
 		makeDirTree(tmpPath + "/unsafe", "u=rwx,g=rx,o=rwx");
 		makeDirTree(tmpPath + "/unsafe/target", "u=rwx,g=rx,o=rx");
-		if (symlink((tmpPath + "/unsafe/target").c_str(), (tmpPath + "/safe/link").c_str()) == -1) {
-			int e = errno;
-			throw FileSystemException("Cannot create symlink", e, tmpPath + "/safe/link");
-		}
+		makeSymlink(tmpPath + "/unsafe/target", tmpPath + "/safe/link");
 		// The result is the resolved path, so canonicalize tmpPath too: on
 		// macOS, /tmp is a symlink to /private/tmp.
-		ensure_equals(findDirModifiableByUser(tmpPath + "/safe/link/x.log",
-			otherUid(), vector<gid_t>()), canonicalizePath(tmpPath) + "/unsafe");
+		ensure_equals(findDirModifiableByOthers(tmpPath + "/safe/link/x.log",
+			trustedUids(), rootGroupOnly()), canonicalizePath(tmpPath) + "/unsafe");
+	}
+
+	TEST_METHOD(16) {
+		set_test_name("findDirModifiableByOthers() checks the directories of the target if the file itself is a symlink");
+		makeDirTree(tmpPath + "/safe", "u=rwx,g=rx,o=rx");
+		makeDirTree(tmpPath + "/unsafe", "u=rwx,g=rx,o=rwx");
+		createFile(tmpPath + "/unsafe/x.log", "");
+		makeSymlink(tmpPath + "/unsafe/x.log", tmpPath + "/safe/x.log");
+		ensure_equals(findDirModifiableByOthers(tmpPath + "/safe/x.log",
+			trustedUids(), rootGroupOnly()), canonicalizePath(tmpPath) + "/unsafe");
 	}
 }

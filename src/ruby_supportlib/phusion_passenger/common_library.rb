@@ -387,6 +387,9 @@ COMMON_LIBRARY = CommonLibraryBuilder.new do
   define_component 'FileTools/PathManipCBindings.o',
     source: 'FileTools/PathManipCBindings.cpp',
     category: :file_tools_path_manip_cbindings
+  define_component 'FileTools/PathSecurityCheckCBindings.o',
+    source: 'FileTools/PathSecurityCheckCBindings.cpp',
+    category: :file_tools_path_security_check_cbindings
   define_component 'ProcessManagement/Ruby.o',
     source: 'ProcessManagement/Ruby.cpp',
     category: :process_management_ruby
@@ -396,4 +399,4 @@ end
 # what those objects are.
 NGINX_LIBS_SELECTOR = [ :base, 'WatchdogLauncher.o', 'AppTypeDetector/CBindings.o',
   'WrapperRegistry/CBindings.o', 'Utils/CachedFileStat.o', 'JsonTools/CBindings.o',
-  'FileTools/PathManipCBindings.o' ]
+  'FileTools/PathManipCBindings.o', 'FileTools/PathSecurityCheckCBindings.o' ]

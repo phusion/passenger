@@ -25,7 +25,6 @@
 require 'optparse'
 require 'net/http'
 require 'socket'
-require 'etc'
 PhusionPassenger.require_passenger_lib 'constants'
 PhusionPassenger.require_passenger_lib 'admin_tools/instance_registry'
 PhusionPassenger.require_passenger_lib 'config/command'
@@ -86,33 +85,26 @@ module PhusionPassenger
         puts "All done"
       end
 
-      # When Passenger Standalone runs as root with --user, root reopens the
-      # log file by path. Standalone checked at startup that this user can't
-      # modify the log file's directory (or a directory above it), but that may
-      # have changed since, for example through a recursive chown during a
-      # deploy. Then the user could have put a symlink where the reopened log
-      # file goes. So check again, before any process reopens the log file.
+      # When running as root, the agents (and with Passenger Standalone's
+      # Nginx engine, Nginx) reopen the log file by path. Passenger checked at
+      # startup that only root can modify the log file's directory (or a
+      # directory above it), but that may have changed since, for example
+      # through a recursive chown during a deploy. Then someone could have put
+      # a symlink where the reopened log file goes. The agents check this
+      # again themselves, but Nginx doesn't, so check before any process
+      # reopens the log file.
       def check_log_file_location
         return if Process.euid != 0
-        return if @instance.properties["integration_mode"] != "standalone"
-        # Instances started by older versions don't record the user.
-        user = @instance.properties["default_user"]
-        return if user.nil? || user.empty?
-        begin
-          return if Etc.getpwnam(user).uid == 0
-        rescue ArgumentError
-          abort "*** ERROR: user '#{user}', which #{PROGRAM_NAME} runs apps as, does not exist."
-        end
 
         path = log_file_path
         return if path.nil?
-        dir = Standalone::ConfigUtils.find_dir_modifiable_by_user(path, user)
+        dir = Standalone::ConfigUtils.find_dir_modifiable_by_non_root(path)
         return if dir.nil?
 
-        abort "*** ERROR: refusing to reopen the log file #{path}: user '#{user}' " \
-          "can modify #{dir}, so that user could redirect root's writes to the " \
-          "log file to any file. Please move the log file to a location that " \
-          "user '#{user}' cannot modify, or fix the permissions of #{dir}."
+        abort "*** ERROR: refusing to reopen the log file #{path}: #{dir} can be " \
+          "modified by users other than root, who could redirect root's writes " \
+          "to the log file to any file. Please move the log file to a location " \
+          "that only root can modify, or fix the permissions of #{dir}."
       end
 
       # The log file path according to the watchdog, or nil if it doesn't log

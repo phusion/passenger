@@ -14,6 +14,7 @@
 
 - [Coding tips and common pitfalls](CodingTipsAndPitfalls.md) — C++ object-lifetime and event-loop hazards involving `shared_ptr`, callbacks, exceptions, and thread-interruption-safe RAII destructors.
 - [Secure handling of temp files](SecureTempFileHandling.md) — Preventing symlink, file-squatting, and TOCTOU attacks through unpredictable names, atomic reservation, restrictive permissions, `mkstemp()`, and `mkdtemp()`.
+- [Path checks when running as root](RootPathSecurity.md) — Refusing to start when non-root users could redirect root's writes to log and PID files, or control Passengerfile.json, through symlinks; root-controlled directory rule, trusted system groups (root, wheel, adm, syslog), sticky directories, and where the C++ and Ruby checks run.
 
 ## Design decisions & aspects
 

@@ -870,6 +870,7 @@ createPidFile() {
 
 		snprintf(pidStr, sizeof(pidStr), "%lld", (long long) getpid());
 
+		checkPathSafeForRootWrite(pidFile.asString(), "PID file");
 		int fd = syscalls::open(pidFile.asCString(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
 		if (fd == -1) {
 			int e = errno;
@@ -980,8 +981,12 @@ lookupDefaultUidGid(uid_t &uid, gid_t &gid) {
 	gid = osGroup.grp.gr_gid;
 }
 
+// Root creates the instance directory (which holds sockets, passwords and
+// the Core's PID file) and SpawningKit's work directories inside these
+// directories. A non-root user who can modify them could interfere with
+// that, so refuse to start.
 static void
-warnIfInstanceDirVulnerable(const string &root) {
+checkInstanceDirSecurity(const string &root) {
 	TRACE_POINT();
 
 	if (geteuid() != 0) {
@@ -989,27 +994,24 @@ warnIfInstanceDirVulnerable(const string &root) {
 	}
 
 	vector<string> errors, checkErrors;
-	if (isPathProbablySecureForRootUse(root, errors, checkErrors)) {
-		if (!checkErrors.empty()) {
-			string message = "WARNING: unable to perform privilege escalation vulnerability detection:\n";
-			foreach (string line, checkErrors) {
-				message.append("\n - " + line);
-			}
-			P_WARN(message);
-		}
-	} else {
-		string message = "WARNING: potential privilege escalation vulnerability detected. " \
-			PROGRAM_NAME " is running as root, and part(s) of the " SHORT_PROGRAM_NAME
-			" instance directory (" + root + ") can be changed by non-root user(s):\n";
-		foreach (string line, errors) {
+	bool secure = isPathProbablySecureForRootUse(root, errors, checkErrors);
+	if (!checkErrors.empty()) {
+		string message = "WARNING: unable to perform privilege escalation vulnerability detection:\n";
+		foreach (string line, checkErrors) {
 			message.append("\n - " + line);
 		}
-		foreach (string line, checkErrors) {
+		P_WARN(message);
+	}
+	if (!secure) {
+		string message = PROGRAM_NAME " is running as root, and part(s) of the "
+			SHORT_PROGRAM_NAME " instance directory (" + root + ") can be changed"
+			" by non-root user(s), which could let them gain root:\n";
+		foreach (string line, errors) {
 			message.append("\n - " + line);
 		}
 		message.append("\n\nPlease either fix up the permissions for the insecure paths, or use" \
 					   " a different location for the instance dir that can only be modified by root.");
-		P_WARN(message);
+		throw SecurityException(message);
 	}
 }
 
@@ -1040,15 +1042,11 @@ initializeWorkingObjects(const WorkingObjectsPtr &wo, InstanceDirToucherPtr &ins
 	instanceOptions.properties["server_software"] = watchdogConfig->get("server_software").asString();
 	if (watchdogConfig->get("integration_mode").asString() == "standalone") {
 		instanceOptions.properties["standalone_engine"] = watchdogConfig->get("standalone_engine").asString();
-		// The user that apps run as (Standalone's --user). `passenger-config
-		// reopen-logs` uses this to check that this user can't redirect the
-		// reopened log file.
-		instanceOptions.properties["default_user"] = watchdogConfig->get("default_user").asString();
 	}
 
 	// check if path is safe
-	warnIfInstanceDirVulnerable(watchdogConfig->get("instance_registry_dir").asString());
-	warnIfInstanceDirVulnerable(watchdogConfig->get("spawn_dir").asString());
+	checkInstanceDirSecurity(watchdogConfig->get("instance_registry_dir").asString());
+	checkInstanceDirSecurity(watchdogConfig->get("spawn_dir").asString());
 
 	wo->instanceDir = boost::make_shared<InstanceDirectory>(instanceOptions,
 		watchdogConfig->get("instance_registry_dir").asString());
@@ -1189,9 +1187,6 @@ initializeApiServer(const WorkingObjectsPtr &wo) {
 		apiServerConfig,
 		watchdogSchema->apiServer.translator);
 	wo->apiServer->exitEvent = &wo->exitEvent;
-	wo->apiServer->untrustedLogFileUser = determineUntrustedLogFileUser(
-		watchdogConfig->get("user_switching").asBool(),
-		watchdogConfig->get("default_user").asString());
 	wo->apiServer->initialize();
 	for (unsigned int i = 0; i < wo->watchdogApiServerAddresses.size(); i++) {
 		wo->apiServer->listen(wo->apiServerFds[i]);
