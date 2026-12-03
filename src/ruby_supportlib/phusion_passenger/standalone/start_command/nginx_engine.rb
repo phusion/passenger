@@ -264,15 +264,38 @@ module PhusionPassenger
               end
             end
             value = options[option_name]
-            if value.is_a?(String)
-              value = "'#{value}'"
-            elsif value == true
+            if value == true
               value = "on"
             elsif value == false
               value = "off"
+            elsif !value.is_a?(Integer)
+              value = nginx_string(value)
             end
             "#{nginx_config_name} #{value};"
           end
+        end
+
+        # Formats a value as a single-quoted Nginx config string, so that Nginx
+        # parses it as exactly one token with the original content, whatever
+        # characters the value (from the command line, environment or
+        # Passengerfile.json) contains. Without this, a quote in a value would
+        # end the string early and the rest would be parsed as Nginx config.
+        #
+        # Inside quotes, Nginx unescapes \' and \\, but it also turns \r and
+        # \n into CR and LF. The Nginx module passes most option values to the
+        # Core as lines in a header block, so line breaks are refused unless
+        # `allow_line_breaks` is set, which is only safe for values that are
+        # encoded before they are sent (such as environment variable values).
+        def nginx_string(value, allow_line_breaks: false)
+          value = value.to_s
+          if value.include?("\0") || (!allow_line_breaks && value =~ /[\r\n]/)
+            abort "*** ERROR: the configuration value #{value.inspect} contains a " \
+              "line break or NUL character, which #{PROGRAM_NAME} Standalone " \
+              "does not support here."
+          end
+          escaped = value.gsub(/[\\'\r\n]/,
+            "\\" => "\\\\", "'" => "\\'", "\r" => "\\r", "\n" => "\\n")
+          "'#{escaped}'"
         end
 
         # Method exists for backward compatibility with old Nginx config templates

@@ -1,25 +1,24 @@
 log_format debug '[$time_local] $msec  "$request" $status conn=$connection sent=$bytes_sent body_sent=$body_bytes_sent';
-include '<%= PhusionPassenger.resources_dir %>/mime.types';
+include <%= nginx_string("#{PhusionPassenger.resources_dir}/mime.types") %>;
 
-passenger_root '<%= PhusionPassenger.install_spec %>';
+passenger_root <%= nginx_string(PhusionPassenger.install_spec) %>;
 passenger_abort_on_startup_error on;
-passenger_ctl pidfiles_to_delete_on_exit '["<%= "#{@working_dir}/temp_dir_toucher.pid" %>"]';
+passenger_ctl pidfiles_to_delete_on_exit <%= nginx_string("[\"#{@working_dir}/temp_dir_toucher.pid\"]") %>;
 passenger_ctl integration_mode standalone;
 passenger_ctl standalone_engine nginx;
 passenger_user_switching off;
 
 <% if Process.euid == 0 %>
-    <% if @options[:ruby] %>
-        passenger_ruby <%= @options[:ruby] %>;
-    <% else %>
-        passenger_ruby <%= PlatformInfo.ruby_command %>;
-    <% end %>
+    <%# This default Ruby is also run as root (e.g. by the crash handler), so it
+        must not come from the app's Passengerfile.json. Apps still use the
+        configured Ruby, through passenger_ruby in the server block. %>
+    passenger_ruby <%= nginx_string(PlatformInfo.ruby_command) %>;
     <% if @options[:user] %>
-        passenger_user <%= @options[:user] %>;
-        passenger_default_user <%= @options[:user] %>;
+        passenger_user <%= nginx_string(@options[:user]) %>;
+        passenger_default_user <%= nginx_string(@options[:user]) %>;
     <% else %>
-        passenger_user <%= current_user %>;
-        passenger_default_user <%= current_user %>;
+        passenger_user <%= nginx_string(current_user) %>;
+        passenger_default_user <%= nginx_string(current_user) %>;
     <% end %>
 <% end %>
 
@@ -46,5 +45,5 @@ passenger_user_switching off;
 <%= nginx_http_option(:admin_panel_username) %>
 <%= nginx_http_option(:admin_panel_password) %>
 <% @options[:ctls].each do |ctl| %>
-    passenger_ctl '<%= ctl.split("=", 2)[0] %>' '<%= ctl.split("=", 2)[1] %>';
+    passenger_ctl <%= nginx_string(ctl.split("=", 2)[0]) %> <%= nginx_string(ctl.split("=", 2)[1]) %>;
 <% end %>

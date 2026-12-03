@@ -1040,6 +1040,10 @@ initializeWorkingObjects(const WorkingObjectsPtr &wo, InstanceDirToucherPtr &ins
 	instanceOptions.properties["server_software"] = watchdogConfig->get("server_software").asString();
 	if (watchdogConfig->get("integration_mode").asString() == "standalone") {
 		instanceOptions.properties["standalone_engine"] = watchdogConfig->get("standalone_engine").asString();
+		// The user that apps run as (Standalone's --user). `passenger-config
+		// reopen-logs` uses this to check that this user can't redirect the
+		// reopened log file.
+		instanceOptions.properties["default_user"] = watchdogConfig->get("default_user").asString();
 	}
 
 	// check if path is safe
@@ -1185,6 +1189,9 @@ initializeApiServer(const WorkingObjectsPtr &wo) {
 		apiServerConfig,
 		watchdogSchema->apiServer.translator);
 	wo->apiServer->exitEvent = &wo->exitEvent;
+	wo->apiServer->untrustedLogFileUser = determineUntrustedLogFileUser(
+		watchdogConfig->get("user_switching").asBool(),
+		watchdogConfig->get("default_user").asString());
 	wo->apiServer->initialize();
 	for (unsigned int i = 0; i < wo->watchdogApiServerAddresses.size(); i++) {
 		wo->apiServer->listen(wo->apiServerFds[i]);

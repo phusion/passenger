@@ -122,7 +122,13 @@ class Apache2Controller
         # Our Apache module is compiled with AddressSanitizer, but Apache may not be,
         # and AddressSanitizer must be initialized during executable startup as early
         # as possible.
-        environment['LD_PRELOAD'] = [ asan_runtime_lib, ENV['LD_PRELOAD'] ].compact.join(':')
+        #
+        # Also preload libstdc++. Apache doesn't link it, so otherwise AddressSanitizer
+        # can't find the real __cxa_throw when it initializes, and aborts as soon as our
+        # module throws a C++ exception, even one that the module catches.
+        libstdcxx = `#{PlatformInfo.cxx} -print-file-name=libstdc++.so.6 2>/dev/null`.strip
+        libstdcxx = nil if !File.file?(libstdcxx)
+        environment['LD_PRELOAD'] = [ asan_runtime_lib, libstdcxx, ENV['LD_PRELOAD'] ].compact.join(':')
       end
       # Apache and Passenger agents intentionally retain allocations across
       # forked process shutdown, so leak reports from this integration setup

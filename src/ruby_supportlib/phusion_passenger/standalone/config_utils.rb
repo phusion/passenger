@@ -22,6 +22,7 @@
 #  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 #  THE SOFTWARE.
 
+require 'etc'
 PhusionPassenger.require_passenger_lib 'ruby_core_enhancements'
 PhusionPassenger.require_passenger_lib 'standalone/config_options_list'
 
@@ -72,18 +73,20 @@ module PhusionPassenger
           config_file = File.join(app_dir, "passenger-standalone.json")
         end
         if File.exist?(config_file)
-          local_options = load_config_file(config_file)
+          local_options = load_config_file(config_file, check_privileged_options: true)
           options.merge!(local_options)
         end
       end
 
-      def load_config_file(filename)
+      # `check_privileged_options` is for config files in the app directory,
+      # which the app's user may control: see `check_privileged_options!`.
+      def load_config_file(filename, check_privileged_options: false)
         if !defined?(PhusionPassenger::Utils::JSON)
           PhusionPassenger.require_passenger_lib 'utils/json'
         end
         begin
-          data = File.open(filename, "r:utf-8") do |f|
-            f.read
+          data, stat = File.open(filename, "r:utf-8") do |f|
+            [ f.read, f.stat ]
           end
         rescue SystemCallError => e
           raise ConfigLoadError, "cannot load config file #{filename} (#{e})"
@@ -118,7 +121,37 @@ module PhusionPassenger
           end
         end
 
+        check_privileged_options!(filename, stat, result.keys) if check_privileged_options
         result
+      end
+
+      # When Passenger Standalone runs as root, some options make root run,
+      # load, read or write something that the option names (marked with
+      # `privileged: true` in config_options_list.rb). The app's config file is
+      # often writable by the app's user, who must not be able to gain root
+      # this way. So such a file may only set these options if root controls
+      # it: owned by root and not writable by group or others.
+      #
+      # Unknown options are refused too, because they are still passed on and
+      # the Nginx config template uses some of them.
+      #
+      # `stat` must describe the file that was actually read, so that the file
+      # can't be swapped between this check and the read.
+      def check_privileged_options!(filename, stat, keys)
+        return if Process.euid != 0
+        return if stat.uid == 0 && (stat.mode & 0o022) == 0
+
+        refused = keys.select do |key|
+          spec_item = CONFIG_NAME_INDEX[key]
+          spec_item.nil? || spec_item[:privileged]
+        end
+        return if refused.empty?
+
+        raise ConfigLoadError, "#{filename} sets these options: " \
+          "#{refused.join(', ')}. Because #{PROGRAM_NAME} Standalone is running " \
+          "as root, this file may only set them if it is owned by root and " \
+          "not writable by group or others. Please pass these options on the " \
+          "command line instead, or change the file's owner and permissions."
       end
 
       def load_env_config!
@@ -198,6 +231,46 @@ module PhusionPassenger
           merge(parsed_options)
       end
 
+      # Returns a directory through which the given user could make a process
+      # that writes to `path` write to a different file instead, or nil if there
+      # is none. The user can do that if they can modify the file's directory
+      # or any directory above it: they can then put a symlink in place of the
+      # file or of a directory on the way. For example, a root process that
+      # writes a log file in an app directory owned by the app's user could be
+      # made to append to /etc/ld.so.preload.
+      #
+      # Directories are checked both as written in `path` and after resolving
+      # symlinks. Sticky directories (such as /tmp) only protect entries that
+      # the user doesn't own, so they are safe above the parent directory but
+      # not as the parent itself: there, the user can create the file name
+      # first. Normal Unix permissions are checked; ACLs are not.
+      def find_dir_modifiable_by_user(path, username)
+        user = Etc.getpwnam(username)
+        gids = [ user.gid ]
+        Etc.group { |group| gids << group.gid if group.mem.include?(username) }
+
+        parent = File.dirname(File.absolute_path(path))
+        parents = [ parent ]
+        begin
+          parents << File.realpath(parent)
+        rescue SystemCallError
+          # The parent doesn't exist (yet), so only its ancestors matter.
+        end
+
+        parents.uniq.each do |dir|
+          is_parent = true
+          loop do
+            if dir_modifiable_by_user?(dir, user, gids, is_parent)
+              return dir
+            end
+            break if dir == '/'
+            dir = File.dirname(dir)
+            is_parent = false
+          end
+        end
+        nil
+      end
+
       def find_pid_and_log_file(execution_root, options)
         if !options[:socket_file].nil?
           pid_basename = 'passenger.pid'
@@ -218,7 +291,22 @@ module PhusionPassenger
         end
       end
 
+
     private
+      def dir_modifiable_by_user?(dir, user, gids, is_parent)
+        begin
+          stat = File.stat(dir)
+        rescue SystemCallError
+          # Doesn't exist or can't be checked. A missing directory can only be
+          # created through its parent, which is checked separately.
+          return false
+        end
+        return true if stat.uid == user.uid
+        writable = ((stat.mode & 0o020) != 0 && gids.include?(stat.gid)) ||
+          (stat.mode & 0o002) != 0
+        writable && (is_parent || !stat.sticky?)
+      end
+
       def config_type_supported_in_envvar?(type)
         type == :string || type == :integer || type == :boolean ||
           type == :path || type == :hostname

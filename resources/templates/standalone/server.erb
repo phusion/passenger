@@ -1,34 +1,34 @@
-server_name <%= app[:server_names].join(' ') %>;
+server_name <%= app[:server_names].map { |name| nginx_string(name) }.join(' ') %>;
 <% if app[:ssl] %>
     <% if app[:ssl_port] %>
-        listen <%= nginx_listen_address(app) %>;
-        listen <%= nginx_listen_address_with_ssl_port(app) %> ssl http2;
+        listen <%= nginx_string(nginx_listen_address(app)) %>;
+        listen <%= nginx_string(nginx_listen_address_with_ssl_port(app)) %> ssl http2;
     <% else %>
-        listen <%= nginx_listen_address(app) %> ssl http2;
+        listen <%= nginx_string(nginx_listen_address(app)) %> ssl http2;
     <% end %>
-    ssl_certificate <%= app[:ssl_certificate] %>;
-    ssl_certificate_key <%= app[:ssl_certificate_key] %>;
+    ssl_certificate <%= nginx_string(app[:ssl_certificate]) %>;
+    ssl_certificate_key <%= nginx_string(app[:ssl_certificate_key]) %>;
 <% else %>
-    listen <%= nginx_listen_address(app) %>;
+    listen <%= nginx_string(nginx_listen_address(app)) %>;
 <% end %>
 <% if app[:static_files_dir] %>
-    root '<%= app[:static_files_dir] %>';
+    root <%= nginx_string(app[:static_files_dir]) %>;
 <% else %>
-    root '<%= app[:root] %>/public';
+    root <%= nginx_string("#{app[:root]}/public") %>;
 <% end %>
 
-passenger_app_root '<%= app[:root] %>';
+passenger_app_root <%= nginx_string(app[:root]) %>;
 passenger_enabled on;
 
 <% if app[:union_station_key] %>
     union_station_support on;
-    union_station_key <%= app[:union_station_key] %>;
+    union_station_key <%= nginx_string(app[:union_station_key]) %>;
 <% end %>
 <% app[:envvars].each_pair do |name, value| %>
-    passenger_env_var '<%= name %>' '<%= json_config_value(value) %>';
+    passenger_env_var <%= nginx_string(name) %> <%= nginx_string(json_config_value(value), allow_line_breaks: true) %>;
 <% end %>
 <% if app[:concurrency_model] && app[:concurrency_model] != DEFAULT_CONCURRENCY_MODEL %>
-    passenger_concurrency_model <%= app[:concurrency_model] %>;
+    passenger_concurrency_model <%= nginx_string(app[:concurrency_model]) %>;
 <% end %>
 <% if app[:thread_count] && app[:thread_count] != DEFAULT_APP_THREAD_COUNT %>
     passenger_thread_count <%= app[:thread_count] %>;
@@ -68,8 +68,8 @@ passenger_enabled on;
 <%= nginx_option(app, :debugger) %>
 
 <% app[:unlimited_concurrency_paths].each do |path| %>
-    location ~ ^<%= path %>(/.*|$) {
-        passenger_app_group_name '<%= app[:root] %>#unlimited_concurrency';
+    location ~ <%= nginx_string("^#{path}(/.*|$)") %> {
+        passenger_app_group_name <%= nginx_string("#{app[:root]}#unlimited_concurrency") %>;
         passenger_force_max_concurrent_requests_per_process 0;
     }
 <% end %>

@@ -1,8 +1,8 @@
 master_process on;
 daemon on;
 
-error_log '<%= @options[:log_file] %>' <% if @options[:log_level] >= LVL_DEBUG %>info<% end %>;
-pid '<%= @options[:pid_file] %>';
+error_log <%= nginx_string(@options[:log_file]) %> <% if @options[:log_level] >= LVL_DEBUG %>info<% end %>;
+pid <%= nginx_string(@options[:pid_file]) %>;
 
 <% if @options[:abort_websockets_on_process_shutdown].nil? || @options[:abort_websockets_on_process_shutdown] %>
 worker_shutdown_timeout 10;
@@ -11,9 +11,9 @@ worker_shutdown_timeout 10;
 <% if Process.euid == 0 %>
     <% if @options[:user] %>
         <%# Run workers as the given user. The master process will always run as root and will be able to bind to any port. %>
-        user <%= @options[:user] %> <%= default_group_for(@options[:user]) %>;
+        user <%= nginx_string(@options[:user]) %> <%= nginx_string(default_group_for(@options[:user])) %>;
     <% else %>
         <%# Prevent running Nginx workers as nobody. %>
-        user <%= current_user %> <%= default_group_for(current_user) %>;
+        user <%= nginx_string(current_user) %> <%= nginx_string(default_group_for(current_user)) %>;
     <% end %>
 <% end %>

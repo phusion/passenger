@@ -718,6 +718,8 @@ public:
 	vector<Controller *> controllers;
 	ApplicationPool2::PoolPtr appPool;
 	EventFd *exitEvent;
+	// See apiServerProcessReopenLogs().
+	string untrustedLogFileUser;
 
 	ApiServer(ServerKit::Context *context, const Schema &schema,
 		const Json::Value &initialConfig,

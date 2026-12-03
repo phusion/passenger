@@ -25,11 +25,13 @@
 require 'optparse'
 require 'net/http'
 require 'socket'
+require 'etc'
 PhusionPassenger.require_passenger_lib 'constants'
 PhusionPassenger.require_passenger_lib 'admin_tools/instance_registry'
 PhusionPassenger.require_passenger_lib 'config/command'
 PhusionPassenger.require_passenger_lib 'config/utils'
 PhusionPassenger.require_passenger_lib 'utils/json'
+PhusionPassenger.require_passenger_lib 'standalone/config_utils'
 
 module PhusionPassenger
 
@@ -75,12 +77,58 @@ module PhusionPassenger
       end
 
       def perform_reopen_logs
+        check_log_file_location
         perform_reopen_logs_on("watchdog", "watchdog_api")
         perform_reinherit_logs_on("core", "core_api")
         if using_standalone_nginx_engine?
           perform_reopen_logs_on_nginx
         end
         puts "All done"
+      end
+
+      # When Passenger Standalone runs as root with --user, root reopens the
+      # log file by path. Standalone checked at startup that this user can't
+      # modify the log file's directory (or a directory above it), but that may
+      # have changed since, for example through a recursive chown during a
+      # deploy. Then the user could have put a symlink where the reopened log
+      # file goes. So check again, before any process reopens the log file.
+      def check_log_file_location
+        return if Process.euid != 0
+        return if @instance.properties["integration_mode"] != "standalone"
+        # Instances started by older versions don't record the user.
+        user = @instance.properties["default_user"]
+        return if user.nil? || user.empty?
+        begin
+          return if Etc.getpwnam(user).uid == 0
+        rescue ArgumentError
+          abort "*** ERROR: user '#{user}', which #{PROGRAM_NAME} runs apps as, does not exist."
+        end
+
+        path = log_file_path
+        return if path.nil?
+        dir = Standalone::ConfigUtils.find_dir_modifiable_by_user(path, user)
+        return if dir.nil?
+
+        abort "*** ERROR: refusing to reopen the log file #{path}: user '#{user}' " \
+          "can modify #{dir}, so that user could redirect root's writes to the " \
+          "log file to any file. Please move the log file to a location that " \
+          "user '#{user}' cannot modify, or fix the permissions of #{dir}."
+      end
+
+      # The log file path according to the watchdog, or nil if it doesn't log
+      # to a file.
+      def log_file_path
+        request = Net::HTTP::Get.new("/config.json")
+        try_performing_full_admin_basic_auth(request, @instance)
+        response = @instance.http_request("agents.s/watchdog_api", request)
+        if response.code.to_i / 100 != 2
+          STDERR.puts "*** An error occured while querying the #{PROGRAM_NAME} watchdog's " \
+            "log file (code #{response.code}):"
+          STDERR.puts response.body
+          abort
+        end
+        target = PhusionPassenger::Utils::JSON.parse(response.body)["target"]
+        target && target["effective_value"].is_a?(Hash) ? target["effective_value"]["path"] : nil
       end
 
       def perform_reopen_logs_on(name, socket_name)

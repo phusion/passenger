@@ -803,6 +803,9 @@ initializeNonPrivilegedWorkingObjects() {
 		}
 		awo->apiServer->appPool = wo->appPool;
 		awo->apiServer->exitEvent = &wo->exitEvent;
+		awo->apiServer->untrustedLogFileUser = determineUntrustedLogFileUser(
+			coreConfig->get("user_switching").asBool(),
+			coreConfig->get("default_user").asString());
 		awo->apiServer->shutdownFinishCallback = apiServerShutdownFinished;
 		awo->apiServer->initialize();
 

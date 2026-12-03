@@ -26,6 +26,7 @@
 #ifndef _PASSENGER_FILE_TOOLS_PATH_SECURITY_CHECK_H_
 #define _PASSENGER_FILE_TOOLS_PATH_SECURITY_CHECK_H_
 
+#include <sys/types.h>
 #include <vector>
 #include <string>
 #include <StaticString.h>
@@ -62,6 +63,41 @@ using namespace std;
  */
 bool isPathProbablySecureForRootUse(const StaticString &path,
 	vector<string> &errors, vector<string> &checkErrors);
+
+/**
+ * Returns a directory through which the given user could make a process that
+ * writes to `path` write to a different file instead, or the empty string if
+ * there is none. The user can do that if they can modify the file's directory
+ * or any directory above it: they can then put a symlink in place of the file
+ * or of a directory on the way. For example, a root process that reopens a log
+ * file in a directory owned by an app's user could be made to append to
+ * /etc/ld.so.preload.
+ *
+ * Unlike isPathProbablySecureForRootUse(), this only considers one user, so
+ * that a directory such as /var/log, which may be writable by an unrelated
+ * group, doesn't count. It mirrors `ConfigUtils.find_dir_modifiable_by_user`
+ * in Passenger Standalone.
+ *
+ * Directories are checked both as written in `path` and after resolving
+ * symlinks. Sticky directories (such as /tmp) only protect entries that the
+ * user doesn't own, so they are safe above the parent directory but not as the
+ * parent itself: there, the user can create the file name first. Directories
+ * that can't be checked (e.g. because they don't exist) are skipped. Normal
+ * Unix permissions are checked; ACLs are not.
+ *
+ * `gids` are the groups that the user is in.
+ */
+string findDirModifiableByUser(const StaticString &path, uid_t uid,
+	const vector<gid_t> &gids);
+
+/**
+ * Like findDirModifiableByUser(path, uid, gids), but looks up the given user
+ * and the groups that it is in.
+ *
+ * @throws RuntimeException The user doesn't exist.
+ * @throws SystemException
+ */
+string findDirModifiableByUser(const StaticString &path, const StaticString &username);
 
 
 } // namespace Passenger

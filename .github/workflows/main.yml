@@ -656,12 +656,14 @@ jobs:
         include:
           - name: Linux
             os: ubuntu-24.04
+            config_file: test/config.json.github-ci-linux
             rake_concurrency: 4
             extra_cflags: '-fdiagnostics-color'
             sccache_arch_and_os: x86_64-unknown-linux-musl
             sccache_azure_key_prefix: sccache/cxx-ubuntu-24.04-x86_64
           - name: macOS
             os: macos-latest
+            config_file: test/config.json.github-ci-macos
             rake_concurrency: 4
             extra_cflags: '-I/opt/homebrew/opt/openssl@3/include -fcolor-diagnostics'
             sccache_arch_and_os: aarch64-apple-darwin
@@ -694,6 +696,9 @@ jobs:
         env:
           ARCH_AND_OS: ${{ matrix.sccache_arch_and_os }}
           SCCACHE_AZURE_CONNECTION_STRING: ${{ secrets.AZURE_CI_STORAGE_CONNECTION_STRING }}
+
+      - name: Setup misc
+        run: sed "s|_USER_|$(whoami)|" "${{ matrix.config_file }}" > test/config.json
 
       - name: Setup Linux dependencies
         run: |
@@ -767,6 +772,13 @@ jobs:
         run: |
           sudo chmod 755 "$HOME"
           sed "s|_USER_|$(whoami)|" ${{ matrix.config_file }} > test/config.json
+
+      # The runner image makes /usr/share world-writable, but the
+      # find_dir_modifiable_by_user specs need it to be modifiable only by root,
+      # as on a normal system.
+      - name: Restore /usr/share permissions
+        run: sudo chmod 755 /usr/share
+        if: matrix.name == 'Linux'
 
       - name: Setup Linux dependencies
         run: |
