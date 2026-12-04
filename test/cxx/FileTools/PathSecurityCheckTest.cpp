@@ -159,6 +159,18 @@ namespace tut {
 		return vector<gid_t>(1, 0);
 	}
 
+	// When the tests run as root (as on CI), the directories they create belong
+	// to root and group root, which are always trusted. Tests that need an
+	// untrusted owner or group use this to give a directory to uid or gid 1
+	// (daemon on Linux and macOS). A non-root run needs no change: there, the
+	// test user and its group are untrusted unless a test trusts them.
+	static void chownIfRoot(const string &path, uid_t uid, gid_t gid) {
+		if (geteuid() == 0 && chown(path.c_str(), uid, gid) == -1) {
+			int e = errno;
+			throw FileSystemException("Cannot chown", e, path);
+		}
+	}
+
 	TEST_METHOD(10) {
 		set_test_name("findDirModifiableByOthers() returns nothing if only trusted users can modify the directories");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rx,o=rx");
@@ -171,6 +183,7 @@ namespace tut {
 		set_test_name("findDirModifiableByOthers() returns a directory that an untrusted user owns");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rx,o=rx");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rx,o=rx");
+		chownIfRoot(tmpPath + "/a/b", 1, (gid_t) -1);
 		ensure_equals(findDirModifiableByOthers(tmpPath + "/a/b/x.log",
 			vector<uid_t>(1, 0), rootGroupOnly()), tmpPath + "/a/b");
 	}
@@ -179,6 +192,7 @@ namespace tut {
 		set_test_name("findDirModifiableByOthers() returns an ancestor directory that is writable by an untrusted group");
 		makeDirTree(tmpPath + "/a", "u=rwx,g=rwx,o=rx");
 		makeDirTree(tmpPath + "/a/b", "u=rwx,g=rx,o=rx");
+		chownIfRoot(tmpPath + "/a", (uid_t) -1, 1);
 		ensure_equals("(1)", findDirModifiableByOthers(tmpPath + "/a/b/x.log",
 			trustedUids(), rootGroupOnly()), tmpPath + "/a");
 
