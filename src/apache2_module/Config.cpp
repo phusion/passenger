@@ -158,9 +158,12 @@ postprocessConfig(server_rec *s, apr_pool_t *pool, apr_pool_t *temp_pool) {
 		serverConfig.defaultGroup = apr_pstrdup(pool, osGroup.grp.gr_name);
 	}
 
-	serverConfig.manifest = ConfigManifestGenerator(s, temp_pool).execute();
-
+	// The config manifest's only consumer (the admin panel) was removed in
+	// 6.0.27. Building it costs time and memory proportional to the number of
+	// configured apps, so only build it when PassengerDumpConfigManifest asks.
+	serverConfig.manifest = Json::Value();
 	if (!serverConfig.dumpConfigManifest.empty()) {
+		serverConfig.manifest = ConfigManifestGenerator(s, temp_pool).execute();
 		FILE *f = fopen(serverConfig.dumpConfigManifest.c_str(), "w");
 		if (f == NULL) {
 			fprintf(stderr, "Error opening %s for writing\n",
