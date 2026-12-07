@@ -1,4 +1,4 @@
-Release 6.2.3 (Not yet released)
+Release 6.3.0 (Not yet released)
  * [Nginx] Upgrades preferred Nginx to 1.30.8 from 1.30.6.
  * [Ruby] Fix some FrozenString warnings.
  * [Apache] [Nginx] Fix a security issue where the application's user could make Passenger write files as root, via line breaks in Passengerfile.json's `app_start_command`. Such values are now rejected.
