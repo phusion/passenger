@@ -222,7 +222,7 @@ jobs:
 
   cxx-macos:
     name: C++ tests on macOS
-    runs-on: macos-latest
+    runs-on: warp-macos-15-arm64-6x
     timeout-minutes: 10
     env:
       EXTRA_CFLAGS: '-I/opt/homebrew/opt/openssl@3/include -fcolor-diagnostics'
