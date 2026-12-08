@@ -1,6 +1,6 @@
 Release 6.3.1 (Not yet released)
 -------------
- * 
+ * [Nginx] Fix apps responding with 400 Bad Request to HTTP/3 requests, because those requests reached the app without a Host header. If you used `passenger_set_header Host $host;` as a workaround, you can remove it. Closes GH-2693, GH-2601 and GH-2522.
 
 
 Release 6.3.0

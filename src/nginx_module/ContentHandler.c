@@ -536,9 +536,51 @@ typedef struct {
     ngx_str_t     app_start_command;
     ngx_str_t     escaped_uri;
     ngx_str_t     content_length; /* Only used if !r->request_body_no_buffering */
+    ngx_str_t     synthesized_host; /* Empty unless we must add a Host header; see prepare_synthesized_host() */
     ngx_str_t     core_password;
     ngx_str_t     remote_port;
 } buffer_construction_state;
+
+/**
+ * Determines whether we must add a Host header ourselves, and if so, with which value.
+ *
+ * We always talk HTTP/1.1 to the Core Controller, and HTTP/1.1 requires a Host header:
+ * many app servers (e.g. Node.js >= 20, Kestrel) answer 400 Bad Request without one.
+ * But Nginx's HTTP/3 code (unlike its HTTP/2 code) does not turn the `:authority`
+ * pseudo-header into a Host entry in r->headers_in.headers, which is the list we
+ * forward. HTTP/1.0 requests with an absolute URI and no Host header have the same
+ * problem.
+ *
+ * In those cases we use the host that the client sent in `:authority` or in the absolute
+ * request URI (r->host_start..host_end, already validated by Nginx). For HTTP/3 this is
+ * the raw `:authority` value including any port, matching what Nginx forwards over HTTP/2.
+ * We fall back to r->headers_in.server, which is what $host returns.
+ */
+static void
+prepare_synthesized_host(ngx_http_request_t *r, passenger_loc_conf_t *slcf,
+    buffer_construction_state *state)
+{
+    state->synthesized_host.data = NULL;
+    state->synthesized_host.len = 0;
+
+    if (r->headers_in.host != NULL) {
+        /* The client sent a Host header; we forward it as-is. */
+        return;
+    }
+    if (ngx_hash_find(&slcf->headers_set_hash, ngx_hash_key((u_char *) "host", 4),
+        (u_char *) "host", 4) != NULL)
+    {
+        /* The user configured `passenger_set_header Host ...`. */
+        return;
+    }
+
+    if (r->host_start != NULL && r->host_end != NULL) {
+        state->synthesized_host.data = r->host_start;
+        state->synthesized_host.len = r->host_end - r->host_start;
+    } else {
+        state->synthesized_host = r->headers_in.server;
+    }
+}
 
 /* prepare_request_buffer_construction() and construct_request_buffer() are
  * used to create an HTTP request header buffer to be sent to the Core Controller.
@@ -672,6 +714,8 @@ prepare_request_buffer_construction(ngx_http_request_t *r, passenger_loc_conf_t 
             - state->content_length.data;
     } // else: content_length not used
 
+    prepare_synthesized_host(r, slcf, state);
+
     state->core_password.data = (u_char *) psg_watchdog_launcher_get_core_password(
         psg_watchdog_launcher, &len);
     state->core_password.len  = len;
@@ -792,6 +836,16 @@ construct_request_buffer(ngx_http_request_t *r, passenger_loc_conf_t *slcf,
                 state->content_length.len);
         }
         total_size += state->content_length.len;
+        PUSH_STATIC_STR("\r\n");
+    }
+
+    if (state->synthesized_host.len > 0) {
+        PUSH_STATIC_STR("Host: ");
+        if (b != NULL) {
+            b->last = ngx_copy(b->last, state->synthesized_host.data,
+                state->synthesized_host.len);
+        }
+        total_size += state->synthesized_host.len;
         PUSH_STATIC_STR("\r\n");
     }
 

@@ -92,6 +92,11 @@ describe 'Phusion Passenger for Nginx' do
       @nginx.add_server do |server|
         server[:server_name] = '1.passenger.test'
         server[:root]        = "#{@stub.full_app_root}/public"
+        server << %q{
+          location /env_with_custom_host {
+            passenger_set_header Host custom-host.test;
+          }
+        }
       end
       @nginx.start
     end
@@ -106,6 +111,32 @@ describe 'Phusion Passenger for Nginx' do
     end
 
     include_examples 'an example web app'
+
+    def get_without_host_header(path)
+      socket = TCPSocket.new('1.passenger.test', @nginx.port)
+      begin
+        socket.write("GET http://1.passenger.test:#{@nginx.port}#{path} HTTP/1.0\r\n\r\n")
+        socket.read
+      ensure
+        socket.close
+      end
+    end
+
+    # Requests without a Host header line, such as HTTP/3 requests (which carry the host
+    # in the :authority pseudo-header), must still reach the app with a Host header,
+    # because we talk HTTP/1.1 to the app. An HTTP/1.0 request with an absolute URI and
+    # no Host header goes through the same code path in the Nginx module.
+    it 'adds a Host header if the client did not send one' do
+      response = get_without_host_header('/env')
+      response.should =~ %r{\AHTTP/1\.1 200 }
+      response.should include("HTTP_HOST = 1.passenger.test\n")
+    end
+
+    it 'does not add a Host header if passenger_set_header sets one' do
+      response = get_without_host_header('/env_with_custom_host')
+      response.should =~ %r{\AHTTP/1\.1 200 }
+      response.should include("HTTP_HOST = custom-host.test\n")
+    end
   end
 
   describe 'a Ruby app running in a sub-URI' do
