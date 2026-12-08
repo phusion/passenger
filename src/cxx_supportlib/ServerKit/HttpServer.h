@@ -332,7 +332,7 @@ private:
 				feed(buffer);
 			if (req->httpState == Request::PARSING_HEADERS) {
 				// Not yet done parsing.
-				return Channel::Result(buffer.size(), false);
+				return Channel::Result(ret, false);
 			}
 
 			// Done parsing.
