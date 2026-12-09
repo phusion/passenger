@@ -129,7 +129,8 @@ describe 'Phusion Passenger for Nginx' do
     it 'adds a Host header if the client did not send one' do
       response = get_without_host_header('/env')
       response.should =~ %r{\AHTTP/1\.1 200 }
-      response.should include("HTTP_HOST = 1.passenger.test\n")
+      # Nginx versions before late 2025 leave the port out of an absolute URI's host.
+      response.should =~ /^HTTP_HOST = 1\.passenger\.test(:#{@nginx.port})?$/
     end
 
     it 'does not add a Host header if passenger_set_header sets one' do
