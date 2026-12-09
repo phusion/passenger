@@ -25,6 +25,7 @@
  */
 
 #include <unistd.h>
+#include <grp.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -217,6 +218,38 @@ getHomeDir() {
 			+ lookupSystemUsernameByUid(uid) + ": OS user account does not exist");
 	}
 }
+
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+bool
+lookupSystemUserGroupList(const char *userName, gid_t primaryGid,
+	vector<gid_t> &result, GetgrouplistFunc impl)
+{
+	TRACE_POINT();
+	// Guards against looping forever if getgrouplist() keeps failing.
+	const size_t maxCapacity = 1024 * 1024;
+	vector<GetgrouplistGid> groups(1024);
+
+	while (true) {
+		int ngroups = (int) groups.size();
+		if (impl(userName, (GetgrouplistGid) primaryGid,
+			&groups[0], &ngroups) != -1)
+		{
+			result.assign(groups.begin(), groups.begin() + ngroups);
+			return true;
+		}
+
+		// getgrouplist() fails only when the buffer is too small, and it does
+		// not set errno. glibc and FreeBSD then set ngroups to the required
+		// size, while macOS sets it to the number of entries it filled in.
+		// Growing to at least double the size works in both cases.
+		if (groups.size() >= maxCapacity) {
+			return false;
+		}
+		groups.resize(std::min(maxCapacity,
+			std::max<size_t>(ngroups, groups.size() * 2)));
+	}
+}
+#endif
 
 
 } // namespace Passenger

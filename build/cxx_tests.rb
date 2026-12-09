@@ -119,6 +119,8 @@ TEST_CXX_OBJECTS = {
     "test/cxx/SystemTools/ProcessMetricsCollectorTest.cpp",
   "#{TEST_OUTPUT_DIR}cxx/SystemTools/SystemTimeTest.o" =>
     "test/cxx/SystemTools/SystemTimeTest.cpp",
+  "#{TEST_OUTPUT_DIR}cxx/SystemTools/UserDatabaseTest.o" =>
+    "test/cxx/SystemTools/UserDatabaseTest.cpp",
   "#{TEST_OUTPUT_DIR}cxx/CachedFileStatTest.o" =>
     "test/cxx/CachedFileStatTest.cpp",
   "#{TEST_OUTPUT_DIR}cxx/IOTools/BufferedIOTest.o" =>

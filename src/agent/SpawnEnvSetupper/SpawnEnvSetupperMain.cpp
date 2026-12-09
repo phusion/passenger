@@ -30,7 +30,6 @@
 
 #include <oxt/initialize.hpp>
 #include <oxt/backtrace.hpp>
-#include <boost/scoped_array.hpp>
 
 #include <cstdio>
 #include <cstdlib>
@@ -438,45 +437,30 @@ switchGroup(const Context &context, uid_t uid, const struct passwd *userInfo, gi
 		bool setgroupsCalled = false;
 
 		#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
-			#ifdef __APPLE__
-				int groups[1024];
-				int ngroups = sizeof(groups) / sizeof(int);
-			#else
-				gid_t groups[1024];
-				int ngroups = sizeof(groups) / sizeof(gid_t);
-			#endif
-			boost::scoped_array<gid_t> gidset;
-
-			int ret = getgrouplist(userInfo->pw_name, gid,
-				groups, &ngroups);
-			if (ret == -1) {
-				int e = errno;
+			vector<gid_t> groups;
+			if (!lookupSystemUserGroupList(userInfo->pw_name, gid, groups)) {
 				recordJourneyStepEnd(context, context.step,
 					SpawningKit::STEP_ERRORED);
 				recordErrorCategory(context.workDir,
 					SpawningKit::OPERATING_SYSTEM_ERROR);
 				recordAndPrintErrorSummary(context.workDir,
 					"getgrouplist(" + string(userInfo->pw_name) + ", "
-					+ toString(gid) + ") failed: " + strerror(e)
-					+ " (errno=" + toString(e) + ")",
+					+ toString(gid) + ") failed: user appears to be a member"
+					" of too many groups",
 					true);
 				exit(1);
 			}
 
-			if (ngroups <= NGROUPS_MAX) {
+			if (groups.size() <= NGROUPS_MAX) {
 				setgroupsCalled = true;
-				gidset.reset(new gid_t[ngroups]);
-				for (int i = 0; i < ngroups; i++) {
-					gidset[i] = groups[i];
-				}
-				if (setgroups(ngroups, gidset.get()) == -1) {
+				if (setgroups(groups.size(), &groups[0]) == -1) {
 					int e = errno;
 					recordJourneyStepEnd(context, context.step,
 						SpawningKit::STEP_ERRORED);
 					recordErrorCategory(context.workDir,
 						SpawningKit::OPERATING_SYSTEM_ERROR);
 					recordAndPrintErrorSummary(context.workDir,
-						"setgroups(" + toString(ngroups)
+						"setgroups(" + toString(groups.size())
 						+ ", ...) failed: " + strerror(e) + " (errno="
 						+ toString(e) + ")",
 						true);

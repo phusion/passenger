@@ -35,13 +35,14 @@
 #include <grp.h>
 
 #include <string>
-#include <boost/scoped_array.hpp>
+#include <vector>
 
 #include <Constants.h>
 #include <MainFunctions.h>
 #include <ProcessManagement/Utils.h>
 #include <Utils/OptionParsing.h>
 #include <StrIntTools/StrIntUtils.h>
+#include <SystemTools/UserDatabase.h>
 
 namespace Passenger {
 namespace ExecHelper {
@@ -181,34 +182,20 @@ switchGroup(uid_t uid, const struct passwd *userInfo, gid_t gid) {
 		bool setgroupsCalled = false;
 
 		#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
-			#ifdef __APPLE__
-				int groups[1024];
-				int ngroups = sizeof(groups) / sizeof(int);
-			#else
-				gid_t groups[1024];
-				int ngroups = sizeof(groups) / sizeof(gid_t);
-			#endif
-			boost::scoped_array<gid_t> gidset;
-
-			int ret = getgrouplist(userInfo->pw_name, gid,
-				groups, &ngroups);
-			if (ret == -1) {
-				int e = errno;
-				fprintf(stderr, "ERROR: getgrouplist(%s, %d) failed: %s (errno=%d)\n",
-					userInfo->pw_name, (int) gid, strerror(e), e);
+			vector<gid_t> groups;
+			if (!lookupSystemUserGroupList(userInfo->pw_name, gid, groups)) {
+				fprintf(stderr, "ERROR: getgrouplist(%s, %d) failed: "
+					"user appears to be a member of too many groups\n",
+					userInfo->pw_name, (int) gid);
 				exit(1);
 			}
 
-			if (ngroups <= NGROUPS_MAX) {
+			if (groups.size() <= NGROUPS_MAX) {
 				setgroupsCalled = true;
-				gidset.reset(new gid_t[ngroups]);
-				for (int i = 0; i < ngroups; i++) {
-					gidset[i] = groups[i];
-				}
-				if (setgroups(ngroups, gidset.get()) == -1) {
+				if (setgroups(groups.size(), &groups[0]) == -1) {
 					int e = errno;
 					fprintf(stderr, "ERROR: setgroups(%d, ...) failed: %s (errno=%d)\n",
-						ngroups, strerror(e), e);
+						(int) groups.size(), strerror(e), e);
 					exit(1);
 				}
 			}

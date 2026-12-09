@@ -46,6 +46,7 @@
 #include <grp.h>
 
 #include <string>
+#include <vector>
 
 #include <boost/core/noncopyable.hpp>
 
@@ -140,6 +141,32 @@ string lookupSystemGroupnameByGid(gid_t gid, bool fallback=false);
  * @throws RuntimeException
  */
 string getHomeDir();
+
+#if defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)
+	// macOS's getgrouplist() uses int instead of gid_t for group IDs.
+	#ifdef __APPLE__
+		typedef int GetgrouplistGid;
+	#else
+		typedef gid_t GetgrouplistGid;
+	#endif
+	typedef int (*GetgrouplistFunc)(const char *user, GetgrouplistGid group,
+		GetgrouplistGid *groups, int *ngroups);
+
+	/**
+	 * Looks up the IDs of all groups that the given user is a member of, plus
+	 * `primaryGid`, like getgrouplist(). Unlike a plain getgrouplist() call
+	 * with a fixed-size buffer, this works no matter how many groups the user
+	 * is a member of (for example more than 1024).
+	 *
+	 * `impl` is the getgrouplist() implementation to use. Only tests need to
+	 * change it.
+	 *
+	 * Returns false if the user appears to be a member of an absurd number of
+	 * groups (millions), which means getgrouplist() is misbehaving.
+	 */
+	bool lookupSystemUserGroupList(const char *userName, gid_t primaryGid,
+		vector<gid_t> &result, GetgrouplistFunc impl = getgrouplist);
+#endif
 
 
 } // namespace Passenger
