@@ -10,8 +10,8 @@
 
 ### HTTP request flow
 
-1. Requests are commonly first received by the web server, which forwards request to Passenger Core (via its Unix domain socket in the instance directory). Core's Controller subsystem then processes it.
-2. Requests may also be directly received by Passenger Core (Passenger Standalone + "builtin" engine).
+1. Requests are commonly first received by the web server, which forwards request to Passenger Core (via its Unix domain socket in the instance directory). Core's Controller subsystem then processes it. The web server module also passes information that only it knows, such as the client address (`!~REMOTE_ADDR`) and app configuration, as "secure headers": headers with a `!~` prefix that the Core only accepts between two password headers.
+2. Requests may also be directly received by Passenger Core (Passenger Standalone + "builtin" engine). There are no secure headers then, so the Controller must derive that information itself, for example the client address from the client socket.
 3. Passenger Core's Controller subsystem uses ApplicationPool to determine whether to spawn an application process or which process to route request to. Connects to the app's Unix domain socket (also located in the instance directory) or reuses keepalive socket.
 4. Response from app forwarded back to the connecting client (could be a real client or the web server).
 

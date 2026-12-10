@@ -102,6 +102,11 @@ public:
 	//
 	// This value is guaranteed to be contiguous.
 	LString *envvars;
+	// The client address and port that the app sees (REMOTE_ADDR and
+	// REMOTE_PORT, or X-Forwarded-For). Set by initializeRemoteAddress().
+	// NULL if unknown.
+	const LString *remoteAddr;
+	const LString *remotePort;
 
 	#ifdef DEBUG_CC_EVENT_LOOP_BLOCKING
 		bool timedAppPoolGet;

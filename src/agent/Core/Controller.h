@@ -148,6 +148,7 @@ private:
 
 	struct RequestAnalysis;
 
+	void initializeRemoteAddress(Client *client, Request *req);
 	void initializeFlags(Client *client, Request *req, RequestAnalysis &analysis);
 	bool respondFromTurboCache(Client *client, Request *req);
 	void initializePoolOptions(Client *client, Request *req, RequestAnalysis &analysis);

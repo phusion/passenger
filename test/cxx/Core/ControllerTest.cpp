@@ -1,6 +1,8 @@
 #include <TestSupport.h>
 #include <limits>
 #include <cassert>
+#include <sys/socket.h>
+#include <netinet/in.h>
 #include <Constants.h>
 #include <IOTools/IOUtils.h>
 #include <IOTools/BufferedIO.h>
@@ -111,6 +113,7 @@ namespace tut {
 		PoolPtr appPool;
 		Json::Value config, singleAppModeConfig;
 		int serverSocket;
+		bool tcpServer;
 
 		// Mock objects
 		TestSession testSession;
@@ -146,6 +149,7 @@ namespace tut {
 			wrapperRegistry.finalize();
 			controller = NULL;
 			serverSocket = createUnixServer("tmp.server");
+			tcpServer = false;
 
 			context.libev = bg.safe;
 			context.libuv = bg.libuv_loop;
@@ -198,9 +202,34 @@ namespace tut {
 			startLoop();
 		}
 
+		/**
+		 * Makes the controller listen on TCP (127.0.0.1) instead of a Unix domain
+		 * socket, like with Passenger Standalone's builtin engine. Call before init().
+		 */
+		void useTcpServer() {
+			safelyClose(serverSocket);
+			serverSocket = createTcpServer("127.0.0.1", 0, 0, __FILE__, __LINE__);
+			tcpServer = true;
+		}
+
+		static unsigned short getLocalPort(int fd) {
+			struct sockaddr_in addr;
+			socklen_t len = sizeof(addr);
+			if (getsockname(fd, (struct sockaddr *) &addr, &len) == -1) {
+				int e = errno;
+				throw SystemException("getsockname() failed", e);
+			}
+			return ntohs(addr.sin_port);
+		}
+
 		FileDescriptor &connectToServer() {
 			startLoop();
-			clientConnection = FileDescriptor(connectToUnixServer("tmp.server", __FILE__, __LINE__), NULL, 0);
+			if (tcpServer) {
+				clientConnection = FileDescriptor(connectToTcpServer("127.0.0.1",
+					getLocalPort(serverSocket), __FILE__, __LINE__), NULL, 0);
+			} else {
+				clientConnection = FileDescriptor(connectToUnixServer("tmp.server", __FILE__, __LINE__), NULL, 0);
+			}
 			clientConnectionIO = BufferedIO(clientConnection);
 			return clientConnection;
 		}
@@ -396,6 +425,110 @@ namespace tut {
 		readPeerRequestHeader();
 		ensure(containsSubstring(peerRequestHeader,
 			"GET /hello?foo=bar HTTP/1.1\r\n"));
+	}
+
+	/* Client address: when a web server integration forwards the request, it reports
+	 * the client address in secure headers. When Passenger Core accepts the
+	 * connection itself (Passenger Standalone's builtin engine), the client socket's
+	 * peer is the client. Regression tests for GHSA-rjcj-6x7g-8xcm, where every
+	 * client of the builtin engine was reported as 127.0.0.1 with port 0.
+	 */
+
+	TEST_METHOD(3) {
+		set_test_name("Session protocol: without secure headers, it passes"
+			" the TCP client's address and port");
+
+		useTcpServer();
+		init();
+		mockNextSession();
+
+		connectToServer();
+		sendRequest(
+			"GET /hello HTTP/1.1\r\n"
+			"Host: localhost\r\n"
+			"Connection: close\r\n"
+			"\r\n");
+		waitUntilSessionInitiated();
+
+		readPeerRequestHeader();
+		string expectedPort = string("REMOTE_PORT\0", sizeof("REMOTE_PORT"))
+			+ toString(getLocalPort(clientConnection)) + string("\0", 1);
+		ensure("REMOTE_ADDR", containsSubstring(peerRequestHeader,
+			P_STATIC_STRING("REMOTE_ADDR\0" "127.0.0.1\0")));
+		ensure("REMOTE_PORT", containsSubstring(peerRequestHeader, expectedPort));
+	}
+
+	TEST_METHOD(4) {
+		set_test_name("HTTP protocol: without secure headers, it passes"
+			" the TCP client's address");
+
+		useTcpServer();
+		init();
+		mockNextSession();
+		testSession.setProtocol("http_session");
+
+		connectToServer();
+		sendRequest(
+			"GET /hello HTTP/1.1\r\n"
+			"Host: localhost\r\n"
+			"Connection: close\r\n"
+			"\r\n");
+		waitUntilSessionInitiated();
+
+		readPeerRequestHeader();
+		ensure("X-Forwarded-For", containsSubstring(peerRequestHeader,
+			"X-Forwarded-For: 127.0.0.1\r\n"));
+		ensure("Passenger-Client-Address", containsSubstring(peerRequestHeader,
+			"!~Passenger-Client-Address: 127.0.0.1\r\n"));
+	}
+
+	TEST_METHOD(5) {
+		set_test_name("Session protocol: the address in secure headers"
+			" takes precedence over the client socket's address");
+
+		useTcpServer();
+		init();
+		mockNextSession();
+
+		connectToServer();
+		sendRequest(
+			"GET /hello HTTP/1.1\r\n"
+			"!~: \r\n"
+			"!~REMOTE_ADDR: 203.0.113.7\r\n"
+			"!~REMOTE_PORT: 4321\r\n"
+			"!~: \r\n"
+			"Host: localhost\r\n"
+			"Connection: close\r\n"
+			"\r\n");
+		waitUntilSessionInitiated();
+
+		readPeerRequestHeader();
+		ensure("REMOTE_ADDR", containsSubstring(peerRequestHeader,
+			P_STATIC_STRING("REMOTE_ADDR\0" "203.0.113.7\0")));
+		ensure("REMOTE_PORT", containsSubstring(peerRequestHeader,
+			P_STATIC_STRING("REMOTE_PORT\0" "4321\0")));
+	}
+
+	TEST_METHOD(6) {
+		set_test_name("Session protocol: without secure headers, a Unix domain"
+			" socket client is reported as 127.0.0.1");
+
+		init();
+		mockNextSession();
+
+		connectToServer();
+		sendRequest(
+			"GET /hello HTTP/1.1\r\n"
+			"Host: localhost\r\n"
+			"Connection: close\r\n"
+			"\r\n");
+		waitUntilSessionInitiated();
+
+		readPeerRequestHeader();
+		ensure("REMOTE_ADDR", containsSubstring(peerRequestHeader,
+			P_STATIC_STRING("REMOTE_ADDR\0" "127.0.0.1\0")));
+		ensure("REMOTE_PORT", containsSubstring(peerRequestHeader,
+			P_STATIC_STRING("REMOTE_PORT\0" "0\0")));
 	}
 
 

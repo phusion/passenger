@@ -149,6 +149,8 @@ Controller::reinitializeRequest(Client *client, Request *req) {
 	req->cacheControl = NULL;
 	req->varyCookie = NULL;
 	req->envvars = NULL;
+	req->remoteAddr = NULL;
+	req->remotePort = NULL;
 
 	#ifdef DEBUG_CC_EVENT_LOOP_BLOCKING
 		req->timedAppPoolGet = false;

@@ -333,8 +333,8 @@ Controller::determineMaxHeaderSizeForSessionProtocol(Request *req,
 	}
 	state.queryString = req->getQueryString();
 	state.methodStr   = StaticString(llhttp_method_name(req->method));
-	state.remoteAddr  = req->secureHeaders.lookup(REMOTE_ADDR);
-	state.remotePort  = req->secureHeaders.lookup(REMOTE_PORT);
+	state.remoteAddr  = req->remoteAddr;
+	state.remotePort  = req->remotePort;
 	state.remoteUser  = req->secureHeaders.lookup(REMOTE_USER);
 	state.contentType   = req->headers.lookup(HTTP_CONTENT_TYPE);
 	if (req->hasBody()) {
@@ -518,6 +518,9 @@ Controller::constructHeaderForSessionProtocol(Request *req, char * restrict buff
 		pos = appendData(pos, end, state.remoteAddr);
 		pos = appendData(pos, end, "", 1);
 	} else {
+		// No web server reported an address and the client is connected
+		// over a Unix domain socket, so it is local.
+		// See initializeRemoteAddress().
 		pos = appendData(pos, end, P_STATIC_STRING_WITH_NULL("127.0.0.1"));
 	}
 
@@ -701,7 +704,7 @@ Controller::constructHeaderBuffersForHttpProtocol(Request *req, struct iovec *bu
 
 	if (!cache.cached) {
 		cache.methodStr  = llhttp_method_name(req->method);
-		cache.remoteAddr = req->secureHeaders.lookup(REMOTE_ADDR);
+		cache.remoteAddr = req->remoteAddr;
 		cache.setCookie  = req->headers.lookup(ServerKit::HTTP_SET_COOKIE);
 		cache.cached     = true;
 	}

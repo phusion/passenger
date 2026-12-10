@@ -23,6 +23,12 @@
  *  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  *  THE SOFTWARE.
  */
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <cerrno>
+
 #include <Core/Controller.h>
 #include <AppTypeDetector/Detector.h>
 
@@ -52,6 +58,72 @@ struct Controller::RequestAnalysis {
 	ServerKit::HeaderTable::Cell *appGroupNameCell;
 };
 
+
+/**
+ * Determines the client address and port that the app sees.
+ *
+ * When a web server integration (Nginx or Apache) forwards the request, it
+ * reports the real client address in the `!~REMOTE_ADDR` and `!~REMOTE_PORT`
+ * secure headers. When Passenger Core accepted the connection itself (the
+ * builtin engine of Passenger Standalone), there are no such headers and the
+ * client socket's peer is the client. Using a fixed fallback address in that
+ * case would make every client look like localhost to the app
+ * (GHSA-rjcj-6x7g-8xcm).
+ *
+ * Clients connected over a Unix domain socket are local by definition. For those
+ * the address stays unknown, and the app sees 127.0.0.1 (see SendRequest.cpp).
+ *
+ * Disconnects the client if the socket's peer address cannot be determined, for
+ * example because the client has already disconnected.
+ */
+void
+Controller::initializeRemoteAddress(Client *client, Request *req) {
+	req->remoteAddr = req->secureHeaders.lookup(REMOTE_ADDR);
+	req->remotePort = req->secureHeaders.lookup(REMOTE_PORT);
+	if (req->remoteAddr != NULL) {
+		return;
+	}
+
+	struct sockaddr_storage addr;
+	socklen_t addrLen = sizeof(addr);
+	if (getpeername(client->getFd(), (struct sockaddr *) &addr, &addrLen) == -1) {
+		int e = errno;
+		disconnectWithError(&client, "cannot determine client address: "
+			+ string(strerror(e)) + " (errno=" + toString(e) + ")",
+			LoggingKit::INFO);
+		return;
+	}
+
+	char host[INET6_ADDRSTRLEN];
+	unsigned int port;
+	const char *formatted;
+	switch (addr.ss_family) {
+	case AF_INET: {
+		const struct sockaddr_in *in = (const struct sockaddr_in *) &addr;
+		formatted = inet_ntop(AF_INET, &in->sin_addr, host, sizeof(host));
+		port = ntohs(in->sin_port);
+		break;
+	}
+	case AF_INET6: {
+		const struct sockaddr_in6 *in6 = (const struct sockaddr_in6 *) &addr;
+		formatted = inet_ntop(AF_INET6, &in6->sin6_addr, host, sizeof(host));
+		port = ntohs(in6->sin6_port);
+		break;
+	}
+	default:
+		// Unix domain socket.
+		return;
+	}
+	if (formatted == NULL) {
+		int e = errno;
+		disconnectWithError(&client, "cannot format client address: "
+			+ string(strerror(e)) + " (errno=" + toString(e) + ")");
+		return;
+	}
+
+	req->remoteAddr = psg_lstr_create(req->pool, psg_pstrdup(req->pool, host));
+	req->remotePort = psg_lstr_create(req->pool, psg_pstrdup(req->pool, toString(port)));
+}
 
 void
 Controller::initializeFlags(Client *client, Request *req, RequestAnalysis &analysis) {
@@ -464,6 +536,11 @@ Controller::onRequestBegin(Client *client, Request *req) {
 		SKC_TRACE(client, 2, "Initiating request");
 		req->startedAt = ev_now(getLoop());
 		req->bodyChannel.stop();
+
+		initializeRemoteAddress(client, req);
+		if (req->ended()) {
+			return;
+		}
 
 		fillPoolOption(req, req->connectTimeout, "!~PASSENGER_APP_CONNECT_TIMEOUT");
 
