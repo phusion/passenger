@@ -250,4 +250,38 @@ namespace tut {
 		ensure_equals(findDirModifiableByOthers(tmpPath + "/safe/x.log",
 			trustedUids(), rootGroupOnly()), canonicalizePath(tmpPath) + "/unsafe");
 	}
+
+	// Fake group lookups for getTrustedSystemGroups(). "adm" exists with gid
+	// 4, the other groups fail with the error in `fakeGroupLookupError`.
+	static int fakeGroupLookupError;
+
+	static bool fakeLookupGroup(const StaticString &name, OsGroup &result) {
+		if (name == "adm") {
+			result.grp.gr_gid = 4;
+			return true;
+		}
+		throw SystemException("Error looking up OS group account " + name,
+			fakeGroupLookupError);
+	}
+
+	TEST_METHOD(17) {
+		set_test_name("getTrustedSystemGroups() skips groups whose lookup fails "
+			"with an error that may mean the group doesn't exist");
+		fakeGroupLookupError = ENOENT;
+		vector<gid_t> gids = getTrustedSystemGroups(fakeLookupGroup);
+		ensure_equals("(1)", gids.size(), 2u);
+		ensure_equals("(2)", gids[0], (gid_t) 0);
+		ensure_equals("(3)", gids[1], (gid_t) 4);
+	}
+
+	TEST_METHOD(18) {
+		set_test_name("getTrustedSystemGroups() propagates other lookup errors");
+		fakeGroupLookupError = EIO;
+		try {
+			getTrustedSystemGroups(fakeLookupGroup);
+			fail("SystemException expected");
+		} catch (const SystemException &e) {
+			ensure_equals(e.code(), EIO);
+		}
+	}
 }

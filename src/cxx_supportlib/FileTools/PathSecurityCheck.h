@@ -30,11 +30,14 @@
 #include <vector>
 #include <string>
 #include <StaticString.h>
+#include <SystemTools/UserDatabase.h>
 
 namespace Passenger {
 
 using namespace std;
 
+
+typedef bool (*TrustedGroupLookupFunc)(const StaticString &name, OsGroup &result);
 
 /**
  * Returns the groups that may have write access to directories that a root
@@ -45,9 +48,12 @@ using namespace std;
  *
  * Mirrors `ConfigUtils.trusted_system_gids` in Passenger Standalone.
  *
+ * `lookupGroup` exists so that tests can simulate lookup errors.
+ *
  * @throws SystemException
  */
-vector<gid_t> getTrustedSystemGroups();
+vector<gid_t> getTrustedSystemGroups(
+	TrustedGroupLookupFunc lookupGroup = lookupSystemGroupByName);
 
 /**
  * Checks whether the given path is secure for use by a root process.

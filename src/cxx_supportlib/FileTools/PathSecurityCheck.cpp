@@ -47,14 +47,37 @@ contains(const vector<T> &items, T item) {
 	return std::find(items.begin(), items.end(), item) != items.end();
 }
 
+/**
+ * Whether a group lookup error may just mean that the group doesn't exist.
+ * POSIX says getgrnam_r() reports a missing group by returning 0 and no
+ * result, but some systems return one of these errors instead. On glibc this
+ * happens, for example, when an NSS source in /etc/nsswitch.conf is
+ * unavailable. See the getgrnam_r(3) man page.
+ */
+static bool
+mayMeanGroupNotFound(int code) {
+	return code == ENOENT || code == ESRCH || code == EBADF || code == EPERM;
+}
+
 vector<gid_t>
-getTrustedSystemGroups() {
+getTrustedSystemGroups(TrustedGroupLookupFunc lookupGroup) {
 	static const char * const names[] = { "wheel", "adm", "syslog" };
 	vector<gid_t> result;
 	result.push_back(0);
 	for (unsigned int i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 		OsGroup group;
-		if (lookupSystemGroupByName(names[i], group)) {
+		bool found;
+		try {
+			found = lookupGroup(names[i], group);
+		} catch (const SystemException &e) {
+			// Skipping a group can only make the security checks stricter,
+			// so it is safe to treat an ambiguous error as "not found".
+			if (!mayMeanGroupNotFound(e.code())) {
+				throw;
+			}
+			found = false;
+		}
+		if (found) {
 			result.push_back(group.grp.gr_gid);
 		}
 	}

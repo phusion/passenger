@@ -8997,11 +8997,15 @@ CXX_DEPENDENCY_MAP =
    "src/cxx_supportlib/oxt/tracable_exception.hpp"],
  "src/cxx_supportlib/FileTools/PathSecurityCheck.h"=>
   ["src/cxx_supportlib/StaticString.h",
+   "src/cxx_supportlib/StrIntTools/StrIntUtils.h",
+   "src/cxx_supportlib/SystemTools/UserDatabase.h",
    "src/cxx_supportlib/oxt/macros.hpp"],
  "src/cxx_supportlib/FileTools/PathSecurityCheckCBindings.cpp"=>
   ["src/cxx_supportlib/FileTools/PathSecurityCheck.h",
    "src/cxx_supportlib/FileTools/PathSecurityCheckCBindings.h",
    "src/cxx_supportlib/StaticString.h",
+   "src/cxx_supportlib/StrIntTools/StrIntUtils.h",
+   "src/cxx_supportlib/SystemTools/UserDatabase.h",
    "src/cxx_supportlib/oxt/macros.hpp"],
  "src/cxx_supportlib/FileTools/PathSecurityCheckCBindings.h"=>
   [],
@@ -9287,6 +9291,7 @@ CXX_DEPENDENCY_MAP =
    "src/cxx_supportlib/StaticString.h",
    "src/cxx_supportlib/StrIntTools/StrIntUtils.h",
    "src/cxx_supportlib/SystemTools/SystemTime.h",
+   "src/cxx_supportlib/SystemTools/UserDatabase.h",
    "src/cxx_supportlib/Utils.h",
    "src/cxx_supportlib/Utils/FastStringStream.h",
    "src/cxx_supportlib/oxt/backtrace.hpp",

@@ -8,7 +8,7 @@ A directory is root-controlled if:
 
 - it is owned by root,
 - it is not world-writable,
-- it is only group-writable if its group is one of the *trusted system groups*: root, wheel, adm or syslog. Only administrators are in these groups. Trusting them keeps common system directories usable, such as Ubuntu's `/var/log` (`root:syslog 775`), which the default Apache and Nginx error logs are in.
+- it is only group-writable if its group is one of the *trusted system groups*: root, wheel, adm or syslog. Only administrators are in these groups. Trusting them keeps common system directories usable, such as Ubuntu's `/var/log` (`root:syslog 775`), which the default Apache and Nginx error logs are in. Groups that don't exist are skipped. Some systems report a missing group as a lookup error such as `ENOENT` instead of "not found" (see getgrnam_r(3)), so those errors are treated as "not found" too: skipping a group can only make the check stricter.
 
 The file's own directory and every directory above it must be root-controlled. Both the path as written and the path with symlinks resolved are checked. Sticky directories (such as `/tmp`) are accepted above the file's own directory, because other users can't replace entries there that they don't own. They are not accepted as the file's own directory, because there another user can create the file name first, as a symlink.
 

@@ -2,6 +2,7 @@ Release 6.3.1 (Not yet released)
 -------------
  * [Nginx] Fix apps responding with 400 Bad Request to HTTP/3 requests, because those requests reached the app without a Host header. If you used `passenger_set_header Host $host;` as a workaround, you can remove it. Closes GH-2693, GH-2601 and GH-2522.
  * [Apache] [Nginx] [Standalone] Fix apps failing to start with "getgrouplist(...) failed" when they run as a user who is a member of more than 1024 groups. Closes GH-2618.
+ * [Apache] [Nginx] [Standalone] Fix Passenger 6.3.0 failing to start as root with "Error looking up OS group account wheel" (or adm, or syslog) on systems where looking up a group that does not exist returns an error, for example because a name service in /etc/nsswitch.conf is unavailable. Closes GH-2694.
 
 
 Release 6.3.0

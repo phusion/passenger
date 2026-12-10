@@ -1365,7 +1365,7 @@ public:
 		if (ok) {
 			LoggingKit::context->commitConfigChange(req);
 		} else {
-			fprintf(stderr, "ERROR: unable to configuring logging system: %s\n",
+			fprintf(stderr, "ERROR: unable to configure logging system: %s\n",
 				ConfigKit::toString(errors).c_str());
 		}
 
