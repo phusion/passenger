@@ -63,6 +63,18 @@ describe RequestHandler do
     channel.write_scalar(data)
   end
 
+  # Returns the largest socket send buffer size the kernel uses by default
+  # or allows without privileges, or 0 if unknown (non-Linux systems).
+  def max_socket_send_buffer_size
+    ['/proc/sys/net/core/wmem_default', '/proc/sys/net/core/wmem_max'].map do |path|
+      begin
+        File.read(path).to_i
+      rescue Errno::ENOENT
+        0
+      end
+    end.max
+  end
+
   it 'exits if the owner pipe is closed' do
     @request_handler.start_main_loop_thread
     @owner_pipe[0].close
@@ -86,9 +98,15 @@ describe RequestHandler do
     begin
       client = connect
       client.sync = true
+      # The server closes the connection right after reading the size prefix.
+      # We only get EPIPE if the write is still in progress at that point, so
+      # the payload must be larger than what the socket can buffer. Linux can
+      # queue noticeably more than the nominal buffer size, so leave a wide margin.
+      payload_size = [RequestHandler::ThreadHandler::MAX_HEADER_SIZE,
+        max_socket_send_buffer_size].max * 4
       block = lambda do
         data = "REQUEST_METHOD\0/"
-        data << 'x' * (RequestHandler::ThreadHandler::MAX_HEADER_SIZE * 2)
+        data << 'x' * payload_size
         data << "\0"
         MessageChannel.new(client).write_scalar(data)
       end
