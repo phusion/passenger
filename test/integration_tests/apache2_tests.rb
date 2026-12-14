@@ -662,7 +662,7 @@ describe 'Apache 2 module' do
     before :all do
       create_apache2_controller
       modules_dir = PhusionPassenger::PlatformInfo.apache2_modulesdir
-      %w(request session session_cookie auth_form authn_core authn_anon authz_user).each do |name|
+      %w[request session session_cookie auth_form authn_core authn_anon authz_user].each do |name|
         @apache2 << "LoadModule #{name}_module \"#{modules_dir}/mod_#{name}.so\""
       end
       @apache2 << 'PassengerMaxPoolSize 1'
@@ -701,7 +701,7 @@ describe 'Apache 2 module' do
       start_web_server_if_necessary
       response = Net::HTTP.post_form(URI.parse("#{@server}/"),
         'httpd_username' => "x\r\n!~PASSENGER_APP_TYPE: injected\r\n" \
-          "!~PASSENGER_APP_START_COMMAND: touch injected_marker",
+          '!~PASSENGER_APP_START_COMMAND: touch injected_marker',
         'httpd_password' => 'password')
       response.code.should == '400'
       File.exist?(marker).should be_falsey

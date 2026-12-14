@@ -92,11 +92,11 @@ describe 'Phusion Passenger for Nginx' do
       @nginx.add_server do |server|
         server[:server_name] = '1.passenger.test'
         server[:root]        = "#{@stub.full_app_root}/public"
-        server << %q{
+        server << %q(
           location /env_with_custom_host {
             passenger_set_header Host custom-host.test;
           }
-        }
+        )
       end
       @nginx.start
     end

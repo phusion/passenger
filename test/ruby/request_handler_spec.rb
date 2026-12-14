@@ -66,7 +66,7 @@ describe RequestHandler do
   # Returns the largest socket send buffer size the kernel uses by default
   # or allows without privileges, or 0 if unknown (non-Linux systems).
   def max_socket_send_buffer_size
-    ['/proc/sys/net/core/wmem_default', '/proc/sys/net/core/wmem_max'].map do |path|
+    [ '/proc/sys/net/core/wmem_default', '/proc/sys/net/core/wmem_max' ].map do |path|
       begin
         File.read(path).to_i
       rescue Errno::ENOENT
@@ -102,8 +102,8 @@ describe RequestHandler do
       # We only get EPIPE if the write is still in progress at that point, so
       # the payload must be larger than what the socket can buffer. Linux can
       # queue noticeably more than the nominal buffer size, so leave a wide margin.
-      payload_size = [RequestHandler::ThreadHandler::MAX_HEADER_SIZE,
-        max_socket_send_buffer_size].max * 4
+      payload_size = [ RequestHandler::ThreadHandler::MAX_HEADER_SIZE,
+        max_socket_send_buffer_size ].max * 4
       block = lambda do
         data = "REQUEST_METHOD\0/"
         data << 'x' * payload_size

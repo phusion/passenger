@@ -422,7 +422,7 @@ describe 'Passenger Standalone' do
     let(:tricky_values) do
       {
         'environment' => "prod\\x'; passenger_app_log_file '/tmp/injected_marker",
-        'envvars' => { "A'B" => "line1\nline2 'quoted' \\" }
+        'envvars' => { "A'B" => "line1\nline2 'quoted' \\" },
       }
     end
 
