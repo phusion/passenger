@@ -11,6 +11,7 @@ Release 6.3.0
 -------------
  * [Nginx] Upgrades preferred Nginx to 1.30.8 from 1.30.6.
  * [Ruby] Fix some FrozenString warnings.
+ * [Apache] [Nginx] [Standalone] Fix a security issue where clients that disconnect early could crash the Passenger core, interrupting all requests it was handling at that moment. This mainly affects apps that Passenger connects to over TCP, such as apps started with `app_start_command`.
  * [Apache] [Nginx] Fix a security issue where the application's user could make Passenger write files as root, via line breaks in Passengerfile.json's `app_start_command`. Such values are now rejected.
  * [Standalone] Fix configuration values that contain quotes or backslashes producing a broken or altered Nginx configuration. Values that contain line breaks are now rejected, except in environment variables.
  * [Standalone] Fix a security issue where, when Passenger Standalone was started as root, whoever could write the app's Passengerfile.json could gain root, for example through `nginx_bin`. When running as root, Passenger Standalone now refuses to use a Passengerfile.json (or passenger-standalone.json) unless the file and every directory above it are owned by root and not writable by others. If you are affected, pass the options on the command line instead, or change the owner and permissions.

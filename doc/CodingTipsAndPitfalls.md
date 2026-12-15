@@ -47,6 +47,12 @@ Your class should derive from `boost::enable_shared_from_this` to make it easy f
             ...
         }
 
+### Hold a request reference in raw libev callbacks
+
+ServerKit requests and clients are reference counted manually (`refRequest()`/`unrefRequest()`). A request is freed, or returned to a freelist with its `client` set to NULL, as soon as its count drops to 0. Writing to the client can do that synchronously: a failed write disconnects the client, which ends the request and drops the reference the client held. Any code that runs after such a write, including checks like `req->ended()`, then touches a dead request.
+
+Channel callbacks are protected because `Channel` holds a reference while calling them. Raw libev watchers that you start on a request (such as an `ev_io` or `ev_timer` whose `data` is the request) are not: such a callback must call `refRequest()` on entry and `unrefRequest()` on exit if it might write to the client, directly or through anything it calls. `Controller::onSessionSocketConnected()` is an example; it can forward the app's entire response synchronously.
+
 ### Exceptions
 
 Event loop callbacks should catch expected exceptions. Letting an exception pass will crash the program. When system call failure simulation is turned on, the code can throw arbitrary SystemExceptions, so beware of those.

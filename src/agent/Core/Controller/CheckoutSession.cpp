@@ -251,6 +251,15 @@ Controller::onSessionSocketConnected(EV_P_ ev_io *io, int revents) {
 
 	TRACE_POINT();
 
+	// libev callbacks are not protected by any other reference to the request,
+	// so hold one until we're done with it. Both finishing session initiation
+	// and handling an error may write to the client. If that write fails, the
+	// client is disconnected and the request ended; without our reference the
+	// request would then be freed while code further up this call stack still
+	// uses it. Finishing session initiation can even forward the app's entire
+	// response synchronously, if the app has already responded by then.
+	self->refRequest(req, __FILE__, __LINE__);
+
     ev_io_stop(self->getLoop(), io);
 	// Also stops the timer if it has expired but its callback hasn't run yet.
 	ev_timer_stop(self->getLoop(), &req->connectedWatcherTimout);
@@ -263,20 +272,20 @@ Controller::onSessionSocketConnected(EV_P_ ev_io *io, int revents) {
 			int err = errno;
 			SystemException e("Cannot check socket status", err);
 			self->handleSessionInitiationError(client, req, e);
-			return;
 		} else if (connectError != 0) {
 			// connectError uses the same error codes as errno
 			SystemException e("Cannot connect socket", connectError);
 			self->handleSessionInitiationError(client, req, e);
-			return;
+		} else {
+			self->finishInitiatingSession(client, req);
 		}
-
-		self->finishInitiatingSession(client, req);
 	} else {
 		// Something went very wrong
 		RuntimeException e("Unknown error occurred while waiting for socket connect to finish");
 		self->handleSessionInitiationError(client, req, e);
 	}
+
+	self->unrefRequest(req, __FILE__, __LINE__);
 }
 
 void
@@ -286,9 +295,12 @@ Controller::onSessionSocketConnectTimeout(EV_P_ ev_timer *io, int flag) {
 	Controller *self = static_cast<Controller *>(Controller::getServerFromClient(client));
 
 	TRACE_POINT();
+	// See onSessionSocketConnected() for why we hold a reference.
+	self->refRequest(req, __FILE__, __LINE__);
 	ev_io_stop(self->getLoop(), &req->connectedWatcher);
 	SystemException e("Waiting on socket connect timed out", ETIMEDOUT);
 	self->handleSessionInitiationError(client, req, e);
+	self->unrefRequest(req, __FILE__, __LINE__);
 }
 
 void

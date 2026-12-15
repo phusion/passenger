@@ -285,6 +285,12 @@ namespace tut {
 			return result;
 		}
 
+		unsigned int getActiveClientCount() {
+			unsigned int result;
+			bg.safe->runSync([&] { result = controller->activeClientCount; });
+			return result;
+		}
+
 		string readPeerRequestHeader(string *peerRequestHeader = NULL) {
 			if (peerRequestHeader == NULL) {
 				peerRequestHeader = &this->peerRequestHeader;
@@ -1406,5 +1412,79 @@ namespace tut {
 		ensure_not("(1)", testSession.isSuccessful());
 		string header = readResponseHeader();
 		ensure(containsSubstring(header, "HTTP/1.1 504 Gateway Timeout"));
+	}
+
+	TEST_METHOD(62) {
+		set_test_name("If app connection is not instantly established, and by the time"
+			" it is, the app has already responded but the client has disconnected,"
+			" then it ends the request without crashing");
+
+		// Reproduces a crash where the Core freed the request while forwarding the
+		// app's response from within onSessionSocketConnected(), then kept using it.
+		// When the connection is established, the Core sends the request header and
+		// immediately tries to read the app's response. Here that response is already
+		// available, so the Core forwards it right away; writing it to the client fails
+		// because the client is gone, which drops the request's last reference.
+
+		init();
+		mockNextSession();
+		testSession.forceNonInstantConnect();
+		testSession.setOnInitiated([this]() {
+			clientConnection.close();
+			writeExact(testSession.peerFd(),
+				"HTTP/1.1 200 OK\r\n"
+				"Content-Type: text/plain\r\n"
+				"Content-Length: 2\r\n\r\n"
+				"ok");
+		});
+
+		connectToServer();
+		sendRequest(
+			"GET /hello HTTP/1.1\r\n"
+			"Host: localhost\r\n"
+			"Connection: close\r\n"
+			"\r\n");
+
+		waitUntilSessionClosed();
+		ensure_not("(1)", testSession.isSuccessful());
+		EVENTUALLY(5,
+			result = getActiveClientCount() == 0;
+		);
+	}
+
+	TEST_METHOD(63) {
+		set_test_name("If app connection establishment keeps timing out, and the client"
+			" has disconnected, then it ends the request without crashing");
+
+		// When the last connection attempt times out, the Core writes a 504 response.
+		// Writing it fails because the client is gone, which drops the request's
+		// last reference while the timeout callback is still using the request.
+
+		init();
+		mockNextSession(Controller::MAX_SESSION_CHECKOUT_TRY);
+		testSession.forceNonInstantConnect();
+		testSession.setOnInitiated([this]() {
+			clientConnection.close();
+		});
+		controller->forceSessionSocketConnectTimeout = true;
+
+		connectToServer();
+		sendRequest(
+			"GET /hello HTTP/1.1\r\n"
+			"!~: \r\n"
+			"!~PASSENGER_APP_CONNECT_TIMEOUT: 1\r\n" // fast for EVENTUALLY timeout below
+			"!~: \r\n"
+			"Host: localhost\r\n"
+			"Connection: close\r\n"
+			"\r\n");
+
+		EVENTUALLY(5,
+			result = getRemainingMockedRequests() == 0;
+		);
+		waitUntilSessionClosed();
+		ensure_not("(1)", testSession.isSuccessful());
+		EVENTUALLY(5,
+			result = getActiveClientCount() == 0;
+		);
 	}
 }

@@ -27,6 +27,7 @@
 #define _PASSENGER_APPLICATION_POOL_TEST_SESSION_H_
 
 #include <boost/thread.hpp>
+#include <functional>
 #include <string>
 #include <utility>
 #include <cassert>
@@ -70,6 +71,7 @@ private:
 	mutable bool success;
 	mutable bool wantKeepAlive;
 	mutable bool forcingNonInstantConnect;
+	std::function<void ()> onInitiated;
 
 public:
 	TestSession()
@@ -182,7 +184,27 @@ public:
 		forcingNonInstantConnect = true;
 	}
 
+	/**
+	 * Sets a callback that initiate() calls after the connection has been set up,
+	 * but before initiate() returns to the Core. It is called on the Core's event
+	 * loop thread, so tests can use it to deterministically put the client and app
+	 * connections in a specific state before the Core starts using the session.
+	 */
+	void setOnInitiated(const std::function<void ()> &callback) {
+		boost::lock_guard<boost::mutex> l(syncher);
+		onInitiated = callback;
+	}
+
 	virtual bool initiate() override {
+		bool result = initiateLocked();
+		if (onInitiated) {
+			onInitiated();
+		}
+		return result;
+	}
+
+private:
+	bool initiateLocked() {
 		boost::lock_guard<boost::mutex> l(syncher);
 
 		// Create a unique temporary directory for the socket
@@ -230,6 +252,7 @@ public:
 		}
 	}
 
+public:
 	virtual void close(bool _success, bool _wantKeepAlive = false) override {
 		boost::lock_guard<boost::mutex> l(syncher);
 		closed = true;
