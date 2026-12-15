@@ -5,6 +5,7 @@
 - Web server (Apache or Nginx, both with the Passenger module loaded). Only simple I/O processing and lifecycle management of the Passenger Watchdog Agent.
 - PassengerAgent: single binary w/ multiple personalities. Most important:
   - Watchdog: spawns and supervises Core Agent and a bunch of other periodic helper tasks.
+    - Each agent runs in its own process group, which its descendants (including application processes) inherit. When the Watchdog forces an agent to shut down, or restarts a crashed agent, it kills that whole group. A restarted Core therefore never inherits application processes; it spawns new ones.
   - Core: most logic happens here. Main request processing (Controller), spawns (SpawningKit) and supervises (ApplicationPool) application processes, keeps track of various statistics. Has an API server (separate socket) for management operations (used by e.g. `passenger-status`).
 
 ### HTTP request flow

@@ -78,6 +78,8 @@ TEST_CXX_OBJECTS = {
 
   "#{TEST_OUTPUT_DIR}cxx/Watchdog/ApiServerTest.o" =>
     "test/cxx/Watchdog/ApiServerTest.cpp",
+  "#{TEST_OUTPUT_DIR}cxx/Watchdog/AgentWatcherTest.o" =>
+    "test/cxx/Watchdog/AgentWatcherTest.cpp",
   "#{TEST_OUTPUT_DIR}cxx/ServerKit/CookieUtilsTest.o" =>
     "test/cxx/ServerKit/CookieUtilsTest.cpp",
 

@@ -110,12 +110,14 @@ private:
 						P_WARN(name() << " (pid=" << pid <<
 							") crashed with exit status " <<
 							WEXITSTATUS(status) << ", restarting it...");
+						killOrphanedProcessGroup(pid, name());
 					}
 				} else {
 					P_WARN(name() << " (pid=" << pid <<
 						") crashed with signal " <<
 						getSignalName(WTERMSIG(status)) <<
 						", restarting it...");
+					killOrphanedProcessGroup(pid, name());
 				}
 
 				const char *sleepTime;
@@ -236,6 +238,61 @@ protected:
 			}
 		} while (timer.elapsed() < timeout);
 		return 0; // timed out
+	}
+
+	/**
+	 * Called after a crashed agent has been reaped, before it is restarted.
+	 *
+	 * Each agent is started as the leader of its own process group, and its
+	 * descendants (for the Core: application processes) inherit that group.
+	 * When the agent crashes, those descendants keep running, unmanaged, with
+	 * PPID 1. The restarted agent cannot adopt them. Passenger's own language
+	 * loaders exit on their own when the Core's stdin pipe closes, but apps
+	 * started with an app start command usually don't. So we terminate the
+	 * group: SIGTERM, then SIGKILL for whatever is still there after the
+	 * grace period.
+	 *
+	 * The group ID stays valid after the leader has been reaped: POSIX doesn't
+	 * reuse a PID while a process group with that ID still exists, so this
+	 * can't hit unrelated processes.
+	 */
+	static void killOrphanedProcessGroup(pid_t pgid, const char *agentName,
+		unsigned long long gracePeriodMsec = 5000)
+	{
+		boost::this_thread::disable_interruption di;
+		boost::this_thread::disable_syscall_interruption dsi;
+
+		if (syscalls::killpg(pgid, SIGTERM) == -1) {
+			int e = errno;
+			if (e != ESRCH) {
+				P_WARN("Cannot send SIGTERM to leftover processes of " << agentName
+					<< " (process group " << pgid << "): " << strerror(e)
+					<< " (errno=" << e << ")");
+			}
+			// ESRCH: the agent left no processes behind.
+			return;
+		}
+
+		P_WARN("Terminating leftover processes of crashed " << agentName
+			<< " (process group " << pgid << ")");
+
+		// Stops early once the group is empty. Exited processes that their
+		// new parent hasn't reaped yet (zombies) still count as members, so
+		// this can wait the full grace period in that case.
+		Timer<SystemTime::GRAN_10MSEC> timer;
+		while (timer.elapsed() < gracePeriodMsec) {
+			syscalls::usleep(50000);
+			if (syscalls::killpg(pgid, 0) == -1 && errno == ESRCH) {
+				return;
+			}
+		}
+
+		if (syscalls::killpg(pgid, SIGKILL) == -1 && errno != ESRCH) {
+			int e = errno;
+			P_WARN("Cannot send SIGKILL to leftover processes of " << agentName
+				<< " (process group " << pgid << "): " << strerror(e)
+				<< " (errno=" << e << ")");
+		}
 	}
 
 	static void waitpidUsingKillPolling(pid_t pid) {
