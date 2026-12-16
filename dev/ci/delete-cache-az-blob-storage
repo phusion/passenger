@@ -19,7 +19,10 @@ fi
 DEFAULT_ARGS=(--connection-string "$AZURE_STORAGE_CONNECTION_STRING")
 
 if [[ -z "$BLOB_PREFIX" ]]; then
-    if [[ "$(az storage blob exists "${DEFAULT_ARGS[@]}" --output tsv)" = True ]]; then
+    # Assigned separately so that set -e aborts the script if az fails, instead
+    # of the comparison silently treating the failure as "blob doesn't exist".
+    exists=$(az storage blob exists --container-name "$CONTAINER_NAME" "${DEFAULT_ARGS[@]}" --name "$BLOB_NAME" --output tsv)
+    if [[ "$exists" = True ]]; then
         echo "Deleting cache"
         az storage blob delete --container-name "$CONTAINER_NAME" "${DEFAULT_ARGS[@]}" --name "$BLOB_NAME"
     fi

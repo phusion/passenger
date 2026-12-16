@@ -15,4 +15,4 @@ jobs:
         env:
           AZURE_STORAGE_CONNECTION_STRING: ${{ secrets.AZURE_CI_STORAGE_CONNECTION_STRING }}
           CONTAINER_NAME: ${{ vars.SCCACHE_AZURE_BLOB_CONTAINER }}
-          BLOB_PREFIX: sccache/cxx-ubuntu
+          BLOB_PREFIX: sccache/cxx-

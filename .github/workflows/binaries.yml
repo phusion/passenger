@@ -120,8 +120,8 @@ jobs:
           submodules: true
 
       - name: Install dependencies
-        run: brew install zlib automake libtool coreutils
-        timeout-minutes: 1
+        run: brew install zlib
+        timeout-minutes: 15
 
       - run: mkdir work runtime-output output
         working-directory: packaging/binaries/macos
