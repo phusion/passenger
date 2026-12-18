@@ -675,6 +675,49 @@ describe 'Passenger Standalone' do
     end
   end
 
+  describe 'turbocaching with the builtin engine' do
+    # The builtin engine serves a single app, so the turbocache key has no app
+    # group. This makes sure that responses are still cached in that mode.
+    before :each do
+      @tmpdir = Dir.mktmpdir('turbocache-', '/tmp')
+      @env = "TMPDIR=#{Shellwords.escape @tmpdir} " \
+        "PASSENGER_INSTANCE_REGISTRY_DIR=#{Shellwords.escape @tmpdir}"
+      @app_dir = "#{@tmpdir}/app"
+      Dir.mkdir(@app_dir)
+      Dir.mkdir("#{@app_dir}/public")
+      File.write("#{@app_dir}/config.ru",
+        "run lambda { |env| [200, { 'Content-Type' => 'text/plain', " \
+        "'Cache-Control' => 'public, max-age=60' }, [env['HTTP_HOST']]] }\n")
+
+      capture_output("#{@env} passenger start #{Shellwords.escape @app_dir} " \
+        '--engine builtin -p 4128 -d ' \
+        '--disable-security-update-check --disable-anonymous-telemetry')
+      wait_until_started(@tmpdir)
+    end
+
+    after :each do
+      system("#{@env} passenger stop #{Shellwords.escape @app_dir} -p 4128 >/dev/null 2>&1")
+      FileUtils.rm_rf(@tmpdir)
+    end
+
+    it 'serves cacheable responses from the turbocache, keyed by the Host header' do
+      # The turbocache is per core thread, and each request may land on another
+      # thread. Repeat often enough to reach every thread.
+      cache_hits = 0
+      [ Etc.nprocessors * 4, 16 ].max.times do
+        %w[a.test b.test].each do |host|
+          response = Net::HTTP.start('127.0.0.1', 4128) do |http|
+            http.get('/cacheable', 'Host' => host)
+          end
+          response.code.should == '200'
+          response.body.should == host
+          cache_hits += 1 if response['Age']
+        end
+      end
+      cache_hits.should > 0
+    end
+  end
+
   describe 'help command' do
     it 'displays the available commands' do
       capture_output('passenger help').should include('Available commands:')

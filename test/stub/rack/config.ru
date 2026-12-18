@@ -48,6 +48,12 @@ app = lambda do |env|
     [ 200, { 'Content-Type' => 'text/html', 'X-Foo' => 'Bar' }, [ 'ok' ] ]
   when '/cached'
     text_response('This is the uncached version of /cached')
+  when '/turbocacheable'
+    # A response that Passenger's turbocache stores. The body names the app
+    # (from app_name.txt) so tests can tell which app produced it.
+    body = File.read('app_name.txt')
+    [ 200, { 'Content-Type' => 'text/plain', 'Content-Length' => body.bytesize.to_s,
+      'Cache-Control' => 'public, max-age=60' }, [ body ] ]
   when '/upload_with_params'
     req = Rack::Request.new(env)
     name1 = req.params['name1'].b

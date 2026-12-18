@@ -172,8 +172,25 @@ Controller::initializeFlags(Client *client, Request *req, RequestAnalysis &analy
 }
 
 bool
-Controller::respondFromTurboCache(Client *client, Request *req) {
-	if (!turboCaching.isEnabled() || !turboCaching.responseCache.prepareRequest(this, req)) {
+Controller::respondFromTurboCache(Client *client, Request *req, const RequestAnalysis &analysis) {
+	if (!turboCaching.isEnabled()) {
+		return false;
+	}
+
+	// The cache is consulted before the app is selected, so scope the cache key
+	// to the app group that the web server routed this request to. Otherwise a
+	// response of one app could be served for another app's request.
+	const LString *appGroupName = NULL;
+	if (!mainConfig.singleAppMode) {
+		ServerKit::HeaderTable::Cell *appGroupNameCell = analysis.appGroupNameCell;
+		if (appGroupNameCell == NULL || appGroupNameCell->header->val.size == 0) {
+			// initializePoolOptions() rejects this request.
+			return false;
+		}
+		appGroupName = &appGroupNameCell->header->val;
+	}
+
+	if (!turboCaching.responseCache.prepareRequest(this, req, appGroupName)) {
 		return false;
 	}
 
@@ -545,7 +562,7 @@ Controller::onRequestBegin(Client *client, Request *req) {
 		fillPoolOption(req, req->connectTimeout, "!~PASSENGER_APP_CONNECT_TIMEOUT");
 
 		initializeFlags(client, req, analysis);
-		if (respondFromTurboCache(client, req)) {
+		if (respondFromTurboCache(client, req, analysis)) {
 			return;
 		}
 		initializePoolOptions(client, req, analysis);

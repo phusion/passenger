@@ -12,6 +12,7 @@ PhusionPassenger.require_passenger_lib 'admin_tools/instance_registry'
 WEB_SERVER_DECHUNKS_REQUESTS = false
 
 require 'integration_tests/shared/example_webapp_tests'
+require 'integration_tests/shared/turbocache_tests'
 
 # TODO: test the 'PassengerUserSwitching' and 'PassengerDefaultUser' option.
 # TODO: test custom page caching directory
@@ -739,6 +740,46 @@ describe 'Apache 2 module' do
       response.code.should == '500'
       File.exist?(marker).should be_falsey
     end
+  end
+
+  describe 'turbocaching with multiple apps' do
+    before :all do
+      create_apache2_controller
+      @apache2.set(turbocaching: true)
+      @victim_host = '1.passenger.test'
+      @victim_stub = RackStub.new('rack')
+      @attacker_stub = RackStub.new('rack')
+      @apache2.set_vhost(@victim_host, "#{@victim_stub.full_app_root}/public")
+      # The attacker's virtual host is the only one on another port, so Apache
+      # routes every request on that port to it, whatever its Host header.
+      @attacker_port = PORT + 3
+      @apache2 << %Q(
+        Listen #{@attacker_port}
+        <VirtualHost *:#{@attacker_port}>
+          ServerName 2.passenger.test
+          DocumentRoot "#{@attacker_stub.full_app_root}/public"
+        </VirtualHost>
+      )
+      @apache2.start
+    end
+
+    after :all do
+      @victim_stub.destroy
+      @attacker_stub.destroy
+      @apache2.stop if @apache2
+    end
+
+    def turbocache_port
+      @apache2.port
+    end
+
+    # Unlike Nginx, Apache replaces the Host header with the host from an
+    # absolute-form request line, so reach the attacker app through its port.
+    def get_through_attacker_with_victim_host(path)
+      turbocache_raw_get(path, @victim_host, @attacker_port)
+    end
+
+    include_examples 'a turbocache shared by multiple apps'
   end
 
   ##### Helper methods #####

@@ -6,6 +6,7 @@ require 'tmpdir'
 WEB_SERVER_DECHUNKS_REQUESTS = true
 
 require 'integration_tests/shared/example_webapp_tests'
+require 'integration_tests/shared/turbocache_tests'
 
 describe 'Phusion Passenger for Nginx' do
   before :all do
@@ -619,6 +620,43 @@ describe 'Phusion Passenger for Nginx' do
       response.code.should == '500'
       File.exist?(marker).should be_falsey
     end
+  end
+
+  describe 'turbocaching with multiple apps' do
+    before :all do
+      create_nginx_controller(turbocaching: true)
+      @victim_host = '1.passenger.test'
+      @attacker_host = '2.passenger.test'
+      @victim_stub = RackStub.new('rack')
+      @attacker_stub = RackStub.new('rack')
+      @nginx.add_server do |server|
+        server[:server_name] = @victim_host
+        server[:root]        = "#{@victim_stub.full_app_root}/public"
+      end
+      @nginx.add_server do |server|
+        server[:server_name] = @attacker_host
+        server[:root]        = "#{@attacker_stub.full_app_root}/public"
+      end
+      @nginx.start
+    end
+
+    after :all do
+      @victim_stub.destroy
+      @attacker_stub.destroy
+      @nginx.stop if @nginx
+    end
+
+    def turbocache_port
+      @nginx.port
+    end
+
+    # Nginx routes a request with an absolute-form request line by the host
+    # in that line, but forwards the client's Host header unchanged.
+    def get_through_attacker_with_victim_host(path)
+      turbocache_raw_get("http://#{@attacker_host}:#{turbocache_port}#{path}", @victim_host)
+    end
+
+    include_examples 'a turbocache shared by multiple apps'
   end
 
   ##### Helper methods #####

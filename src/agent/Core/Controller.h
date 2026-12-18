@@ -150,7 +150,7 @@ private:
 
 	void initializeRemoteAddress(Client *client, Request *req);
 	void initializeFlags(Client *client, Request *req, RequestAnalysis &analysis);
-	bool respondFromTurboCache(Client *client, Request *req);
+	bool respondFromTurboCache(Client *client, Request *req, const RequestAnalysis &analysis);
 	void initializePoolOptions(Client *client, Request *req, RequestAnalysis &analysis);
 	void fillPoolOptionsFromConfigCaches(Options &options, psg_pool_t *pool,
 		const ControllerRequestConfigPtr &requestConfigCache);

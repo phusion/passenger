@@ -5,6 +5,7 @@ Release 6.3.1 (Not yet released)
  * [Apache] [Nginx] [Standalone] Fix Passenger 6.3.0 failing to start as root with "Error looking up OS group account wheel" (or adm, or syslog) on systems where looking up a group that does not exist returns an error, for example because a name service in /etc/nsswitch.conf is unavailable. Closes GH-2694.
  * [Apache] [Nginx] [Standalone] Fix application processes being left running, unmanaged, after the Passenger core crashed and was restarted. This mostly affected apps started with `passenger_app_start_command` (`app_start_command` in Standalone); for example, background job servers in the old processes kept processing jobs alongside the new ones. Passenger now terminates the old processes when it restarts the core: first with SIGTERM, then with SIGKILL after 5 seconds.
  * [Standalone] Fix a security issue where, with the builtin engine, apps saw every client's address as 127.0.0.1 (and port 0). Checks that trust local clients, such as admin pages limited to localhost or Rails' `request.local?`, therefore let in any remote client. Apps now receive the real client address and port.
+ * [Apache] [Nginx] Fix a security issue where, on a web server that hosts multiple apps with turbocaching enabled (the default), a client could make the turbocache serve one app's response to another app's visitors, or read another app's cached responses without passing that app's web server access rules. Cached responses are now kept separate per app. (GHSA-q2j4-ch8r-whfq)
 
 
 Release 6.3.0

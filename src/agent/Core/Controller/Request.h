@@ -93,6 +93,8 @@ public:
 	boost::uint64_t bodyBytesBuffered; // After dechunking
 
 	HashedStaticString cacheKey;
+	// The app group name that `cacheKey` is scoped to, or NULL in single-app mode.
+	const LString *cacheAppGroupName;
 	LString *cacheControl;
 	LString *varyCookie;
 	// Value of the `!~PASSENGER_ENV_VARS` header. This is different

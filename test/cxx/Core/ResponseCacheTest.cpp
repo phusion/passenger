@@ -72,6 +72,7 @@ namespace tut {
 			req.host = createHostString();
 			req.bodyBytesBuffered = 0;
 			req.cacheKey = HashedStaticString();
+			req.cacheAppGroupName = NULL;
 			req.cacheControl = NULL;
 			req.varyCookie = NULL;
 			req.envvars = NULL;
@@ -101,10 +102,35 @@ namespace tut {
 		}
 
 		LString *createHostString() {
+			return createLString("foo.com");
+		}
+
+		LString *createLString(const char *value) {
 			LString *str = (LString *) psg_palloc(req.pool, sizeof(LString));
 			psg_lstr_init(str);
-			psg_lstr_append(str, req.pool, "foo.com");
+			psg_lstr_append(str, req.pool, value);
 			return str;
+		}
+
+		void storeCacheableResponse(const LString *appGroupName) {
+			string responseHeadersStr =
+				"content-length: 5\r\n"
+				"cache-control: public,max-age=99999\r\n";
+			string responseBodyStr = "hello";
+			initCacheableResponse();
+			initResponseBody(responseBodyStr);
+			ensure("(store 1)", responseCache.prepareRequest(this, &req, appGroupName));
+			ensure("(store 2)", responseCache.requestAllowsStoring(&req));
+			ensure("(store 3)", responseCache.prepareRequestForStoring(&req));
+			ResponseCacheType::Entry entry(responseCache.store(&req, time(NULL),
+				responseHeadersStr.size(), responseBodyStr.size()));
+			ensure("(store 4)", entry.valid());
+		}
+
+		bool fetchSucceeds(const LString *appGroupName) {
+			ensure("(fetch 1)", responseCache.prepareRequest(this, &req, appGroupName));
+			ensure("(fetch 2)", responseCache.requestAllowsFetching(&req));
+			return responseCache.fetch(&req, time(NULL)).valid();
 		}
 
 		StaticString createTodayString(psg_pool_t *pool) {
@@ -161,20 +187,20 @@ namespace tut {
 
 	TEST_METHOD(1) {
 		set_test_name("It works on a GET request with no body");
-		ensure(responseCache.prepareRequest(this, &req));
+		ensure(responseCache.prepareRequest(this, &req, NULL));
 	}
 
 	TEST_METHOD(2) {
 		set_test_name("It fails on upgraded requests");
 		req.bodyType = Request::RBT_UPGRADE;
-		ensure(!responseCache.prepareRequest(this, &req));
+		ensure(!responseCache.prepareRequest(this, &req, NULL));
 		ensure_equals(req.cacheKey.size(), 0u);
 	}
 
 	TEST_METHOD(3) {
 		set_test_name("It fails on requests without a host name");
 		req.host = NULL;
-		ensure(!responseCache.prepareRequest(this, &req));
+		ensure(!responseCache.prepareRequest(this, &req, NULL));
 		ensure_equals(req.cacheKey.size(), 0u);
 	}
 
@@ -187,14 +213,15 @@ namespace tut {
 			"ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
 			"ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
 			"ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+			"ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
 			"ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo");
-		ensure(!responseCache.prepareRequest(this, &req));
+		ensure(!responseCache.prepareRequest(this, &req, NULL));
 		ensure_equals(req.cacheKey.size(), 0u);
 	}
 
 	TEST_METHOD(7) {
 		set_test_name("It generates a cache key on success");
-		ensure(responseCache.prepareRequest(this, &req));
+		ensure(responseCache.prepareRequest(this, &req, NULL));
 		ensure(req.cacheKey.size() > 0);
 	}
 
@@ -209,7 +236,7 @@ namespace tut {
 		string responseBodyStr = "hello";
 		initCacheableResponse();
 		initResponseBody(responseBodyStr);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", responseCache.prepareRequestForStoring(&req));
 
@@ -220,7 +247,7 @@ namespace tut {
 
 
 		reset();
-		ensure("(10)", responseCache.prepareRequest(this, &req));
+		ensure("(10)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(11)", responseCache.requestAllowsFetching(&req));
 		ResponseCacheType::Entry entry2(responseCache.fetch(&req, time(NULL)));
 		ensure("(12)", entry2.valid());
@@ -231,10 +258,24 @@ namespace tut {
 
 	TEST_METHOD(11) {
 		set_test_name("Fetching fails if there is no entry with the given cache");
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsFetching(&req));
 		ResponseCacheType::Entry entry2(responseCache.fetch(&req, time(NULL)));
 		ensure("(3)", !entry2.valid());
+	}
+
+	TEST_METHOD(12) {
+		set_test_name("Entries are scoped to the app group, not only to the Host header and path");
+		// The Host header is client-controlled, so a request routed to app B
+		// can carry app A's Host header. It must not see or replace A's entry.
+		const LString *appA = createLString("/srv/a (production)");
+		const LString *appB = createLString("/srv/b (production)");
+		storeCacheableResponse(appA);
+
+		reset();
+		ensure("(1)", !fetchSucceeds(appB));
+		reset();
+		ensure("(2)", fetchSucceeds(appA));
 	}
 
 
@@ -242,28 +283,28 @@ namespace tut {
 
 	TEST_METHOD(15) {
 		set_test_name("It succeeds on GET requests");
-		ensure(responseCache.prepareRequest(this, &req));
+		ensure(responseCache.prepareRequest(this, &req, NULL));
 		ensure(responseCache.requestAllowsFetching(&req));
 	}
 
 	TEST_METHOD(16) {
 		set_test_name("It succeeds on HEAD requests");
 		req.method = HTTP_HEAD;
-		ensure(responseCache.prepareRequest(this, &req));
+		ensure(responseCache.prepareRequest(this, &req, NULL));
 		ensure(responseCache.requestAllowsFetching(&req));
 	}
 
 	TEST_METHOD(17) {
 		set_test_name("It fails on POST requests");
 		req.method = HTTP_POST;
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsFetching(&req));
 	}
 
 	TEST_METHOD(18) {
 		set_test_name("It fails on non-GET and non-HEAD requests");
 		req.method = HTTP_OPTIONS;
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsFetching(&req));
 	}
 
@@ -272,7 +313,7 @@ namespace tut {
 		insertReqHeader(createHeader(
 			"cache-control", "xyz"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsFetching(&req));
 	}
 
@@ -281,7 +322,7 @@ namespace tut {
 		insertReqHeader(createHeader(
 			"pragma", "xyz"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsFetching(&req));
 	}
 
@@ -292,7 +333,7 @@ namespace tut {
 		set_test_name("It fails on HEAD requests");
 		initCacheableResponse();
 		req.method = HTTP_HEAD;
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsStoring(&req));
 	}
 
@@ -300,7 +341,7 @@ namespace tut {
 		set_test_name("It fails on all non-GET requests");
 		initCacheableResponse();
 		req.method = HTTP_POST;
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsStoring(&req));
 	}
 
@@ -310,7 +351,7 @@ namespace tut {
 		insertReqHeader(createHeader(
 			"cache-control", "no-store"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsStoring(&req));
 	}
 
@@ -320,7 +361,7 @@ namespace tut {
 		insertReqHeader(createHeader(
 			"cache-control", "no-cache"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", !responseCache.requestAllowsStoring(&req));
 	}
 
@@ -328,7 +369,7 @@ namespace tut {
 		set_test_name("It fails if the request is not default cacheable");
 		initCacheableResponse();
 		req.appResponse.statusCode = 205;
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -337,7 +378,7 @@ namespace tut {
 		set_test_name("It fails if the request is default cacheable, but the response has "
 			"no Cache-Control and no Expires header that allow caching");
 		ensure_equals(req.appResponse.statusCode, 200);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -347,7 +388,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"cache-control", "public"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", responseCache.prepareRequestForStoring(&req));
 	}
@@ -357,7 +398,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"cache-control", "max-age=999"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", responseCache.prepareRequestForStoring(&req));
 	}
@@ -367,7 +408,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"expires", "Tue, 01 Jan 2030 00:00:00 GMT"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", responseCache.prepareRequestForStoring(&req));
 	}
@@ -378,7 +419,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"cache-control", "no-store"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -389,7 +430,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"cache-control", "private"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -400,7 +441,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"cache-control", "no-cache"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -411,7 +452,7 @@ namespace tut {
 		insertReqHeader(createHeader(
 			"authorization", "foo"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -422,7 +463,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"vary", "foo"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -433,7 +474,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"www-authenticate", "foo"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -444,7 +485,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"x-sendfile", "foo"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -455,7 +496,7 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"x-accel-redirect", "foo"),
 			req.pool);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", !responseCache.prepareRequestForStoring(&req));
 	}
@@ -471,7 +512,7 @@ namespace tut {
 		string responseBodyStr = "hello";
 		initCacheableResponse();
 		initResponseBody(responseBodyStr);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", responseCache.prepareRequestForStoring(&req));
 
@@ -483,14 +524,14 @@ namespace tut {
 
 		reset();
 		req.method = HTTP_POST;
-		ensure("(10)", responseCache.prepareRequest(this, &req));
+		ensure("(10)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(11)", !responseCache.requestAllowsStoring(&req));
 		ensure("(12)", responseCache.requestAllowsInvalidating(&req));
 		responseCache.invalidate(&req);
 
 
 		reset();
-		ensure("(20)", responseCache.prepareRequest(this, &req));
+		ensure("(20)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(21)", responseCache.requestAllowsFetching(&req));
 		ResponseCacheType::Entry entry2(responseCache.fetch(&req, time(NULL)));
 		ensure("(22)", !entry2.valid());
@@ -504,7 +545,7 @@ namespace tut {
 		string responseBodyStr = "hello";
 		initCacheableResponse();
 		initResponseBody(responseBodyStr);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", responseCache.prepareRequestForStoring(&req));
 
@@ -521,14 +562,14 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"location", "/"),
 			req.pool);
-		ensure("(10)", responseCache.prepareRequest(this, &req));
+		ensure("(10)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(11)", !responseCache.requestAllowsStoring(&req));
 		ensure("(12)", responseCache.requestAllowsInvalidating(&req));
 		responseCache.invalidate(&req);
 
 
 		reset();
-		ensure("(20)", responseCache.prepareRequest(this, &req));
+		ensure("(20)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(21)", responseCache.requestAllowsFetching(&req));
 		ResponseCacheType::Entry entry2(responseCache.fetch(&req, time(NULL)));
 		ensure("(22)", !entry2.valid());
@@ -542,7 +583,7 @@ namespace tut {
 		string responseBodyStr = "hello";
 		initCacheableResponse();
 		initResponseBody(responseBodyStr);
-		ensure("(1)", responseCache.prepareRequest(this, &req));
+		ensure("(1)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(2)", responseCache.requestAllowsStoring(&req));
 		ensure("(3)", responseCache.prepareRequestForStoring(&req));
 
@@ -559,16 +600,41 @@ namespace tut {
 		insertAppResponseHeader(createHeader(
 			"content-location", "/"),
 			req.pool);
-		ensure("(10)", responseCache.prepareRequest(this, &req));
+		ensure("(10)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(11)", !responseCache.requestAllowsStoring(&req));
 		ensure("(12)", responseCache.requestAllowsInvalidating(&req));
 		responseCache.invalidate(&req);
 
 
 		reset();
-		ensure("(20)", responseCache.prepareRequest(this, &req));
+		ensure("(20)", responseCache.prepareRequest(this, &req, NULL));
 		ensure("(21)", responseCache.requestAllowsFetching(&req));
 		ResponseCacheType::Entry entry2(responseCache.fetch(&req, time(NULL)));
 		ensure("(22)", !entry2.valid());
+	}
+
+	TEST_METHOD(63) {
+		set_test_name("Invalidation via Location response header only affects the same app group");
+		const LString *appA = createLString("/srv/a (production)");
+		const LString *appB = createLString("/srv/b (production)");
+		storeCacheableResponse(appA);
+		reset();
+		storeCacheableResponse(appB);
+
+		reset();
+		req.method = HTTP_POST;
+		psg_lstr_init(&req.path);
+		psg_lstr_append(&req.path, req.pool, "/foo");
+		insertAppResponseHeader(createHeader(
+			"location", "/"),
+			req.pool);
+		ensure("(1)", responseCache.prepareRequest(this, &req, appB));
+		ensure("(2)", responseCache.requestAllowsInvalidating(&req));
+		responseCache.invalidate(&req);
+
+		reset();
+		ensure("(3)", fetchSucceeds(appA));
+		reset();
+		ensure("(4)", !fetchSucceeds(appB));
 	}
 }

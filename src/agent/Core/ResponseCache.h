@@ -48,7 +48,9 @@ template<typename Request>
 class ResponseCache {
 public:
 	static const unsigned int MAX_ENTRIES     = 8; // Fits in exactly 2 cache lines
-	static const unsigned int MAX_KEY_LENGTH  = 256;
+	// Room for an app group name (usually the app root path) plus a typical
+	// host name and path.
+	static const unsigned int MAX_KEY_LENGTH  = 512;
 	static const unsigned int MAX_HEADER_SIZE = 4096;
 	static const unsigned int MAX_BODY_SIZE   = 1024 * 32;
 	static const unsigned int DEFAULT_HEURISTIC_FRESHNESS = 10;
@@ -145,12 +147,15 @@ private:
 	Header headers[MAX_ENTRIES];
 	Body bodies[MAX_ENTRIES];
 
-	unsigned int calculateKeyLength(const LString * restrict host,
+	unsigned int calculateKeyLength(const LString * restrict appGroupName,
+		const LString * restrict host,
 		const LString * restrict varyCookie,
 		const StaticString &path)
 	{
 		unsigned int size =
 			1  // protocol flag
+			+ ((appGroupName != NULL) ? appGroupName->size : 0)
+			+ 1  // '\n'
 			+ ((host != NULL) ? host->size : 0)
 			+ 1  // '\n'
 			+ path.size()
@@ -162,7 +167,19 @@ private:
 		}
 	}
 
+	/**
+	 * The key is: protocol flag, app group name, '\n', Host header, '\n', path,
+	 * and optionally '\n' plus the vary cookie value.
+	 *
+	 * The app group name scopes entries to the application that produced them.
+	 * The Host header alone is not enough: it is client-controlled, and the web
+	 * server may route a request to a different application than the one that
+	 * normally serves that host (e.g. Nginx routes an absolute-form request line
+	 * such as `GET http://b.example/ HTTP/1.1` by the host in that line, but
+	 * forwards the client's Host header unchanged). See GHSA-q2j4-ch8r-whfq.
+	 */
 	void generateKey(bool https, const StaticString &path,
+		const LString * restrict appGroupName,
 		const LString * restrict host,
 		const LString * restrict varyCookie,
 		char * restrict output,
@@ -177,6 +194,15 @@ private:
 		} else {
 			pos = appendData(pos, end, "H", 1);
 		}
+
+		if (appGroupName != NULL) {
+			part = appGroupName->start;
+			while (part != NULL) {
+				pos = appendData(pos, end, part->data, part->size);
+				part = part->next;
+			}
+		}
+		pos = appendData(pos, end, "\n", 1);
 
 		if (host != NULL) {
 			part = host->start;
@@ -395,13 +421,15 @@ private:
 			https = req->https;
 		}
 
-		unsigned int keySize = calculateKeyLength(req->host, req->varyCookie, path);
+		unsigned int keySize = calculateKeyLength(req->cacheAppGroupName,
+			req->host, req->varyCookie, path);
 		if (keySize == 0) {
 			return;
 		}
 
 		char *key = (char *) psg_pnalloc(req->pool, keySize);
-		generateKey(https, path, req->host, req->varyCookie, key, keySize);
+		generateKey(https, path, req->cacheAppGroupName, req->host,
+			req->varyCookie, key, keySize);
 
 		Entry entry(lookup(StaticString(key, keySize)));
 		if (entry.valid()) {
@@ -484,13 +512,21 @@ public:
 	 * Prepares the request for caching operations (fetching and storing).
 	 * Returns whether caching operations are available for this request.
 	 *
+	 * `appGroupName` is the application group that the request is routed to,
+	 * which scopes the cache entry to that application. Pass NULL only when
+	 * there is a single application (single-app mode).
+	 *
 	 * @post result == !req->cacheKey.empty()
 	 */
 	template<typename Controller>
-	bool prepareRequest(Controller *controller, Request *req) {
+	bool prepareRequest(Controller *controller, Request *req,
+		const LString *appGroupName)
+	{
 		if (req->upgraded() || req->host == NULL) {
 			return false;
 		}
+
+		req->cacheAppGroupName = appGroupName;
 
 		LString *varyCookieName = req->secureHeaders.lookup(PASSENGER_VARY_TURBOCACHE_BY_COOKIE);
 		if (varyCookieName == NULL && !req->config->defaultVaryTurbocacheByCookie.empty()) {
@@ -507,7 +543,8 @@ public:
 			}
 		}
 
-		unsigned int size = calculateKeyLength(req->host,
+		unsigned int size = calculateKeyLength(appGroupName,
+			req->host,
 			req->varyCookie,
 			StaticString(req->path.start->data, req->path.size));
 		if (size == 0) {
@@ -525,7 +562,7 @@ public:
 
 		char *key = (char *) psg_pnalloc(req->pool, size);
 		generateKey(req->https, StaticString(req->path.start->data, req->path.size),
-			req->host, req->varyCookie, key, size);
+			appGroupName, req->host, req->varyCookie, key, size);
 		req->cacheKey = HashedStaticString(key, size);
 		return true;
 	}

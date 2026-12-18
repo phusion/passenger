@@ -77,7 +77,7 @@ PassengerDataBufferDir "<%= @passenger_temp_dir %>"
 RailsEnv production
 RackEnv production
 PassengerLogLevel 7
-PassengerTurbocaching off
+PassengerTurbocaching <%= @turbocaching ? "on" : "off" %>
 PassengerDisableSecurityUpdateCheck on
 PassengerDisableAnonymousTelemetry on
 <% for line in @extra %>

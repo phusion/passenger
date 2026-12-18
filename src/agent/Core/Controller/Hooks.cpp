@@ -146,6 +146,7 @@ Controller::reinitializeRequest(Client *client, Request *req) {
 	req->config = requestConfig;
 	req->bodyBytesBuffered = 0;
 	req->cacheKey = HashedStaticString();
+	req->cacheAppGroupName = NULL;
 	req->cacheControl = NULL;
 	req->varyCookie = NULL;
 	req->envvars = NULL;
