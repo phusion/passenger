@@ -32,6 +32,58 @@ namespace tut {
 				prctl(PR_SET_CHILD_SUBREAPER, 0);
 			#endif
 		}
+
+		#ifdef __linux__
+		/**
+		 * Simulates a crashed agent: a process group leader that exits while
+		 * its child (a stand-in for an app process) is still running.
+		 *
+		 * Returns the child's PID, and stores the PID of the (already reaped)
+		 * leader, which is also the process group ID, in `leader`.
+		 */
+		pid_t createOrphan(bool ignoresSigterm, pid_t &leader) {
+			// Orphans get reparented to us instead of to init, so that we can
+			// observe which signal killed them.
+			ensure_equals(prctl(PR_SET_CHILD_SUBREAPER, 1), 0);
+
+			// The orphan reports its PID here once it is ready.
+			int readyPipe[2];
+			ensure_equals(pipe(readyPipe), 0);
+
+			leader = fork();
+			if (leader == 0) {
+				setpgid(0, 0);
+				if (fork() == 0) {
+					if (ignoresSigterm) {
+						signal(SIGTERM, SIG_IGN);
+					}
+					pid_t self = getpid();
+					if (write(readyPipe[1], &self, sizeof(self)) != sizeof(self)) {
+						_exit(1);
+					}
+					while (true) {
+						pause();
+					}
+				}
+				_exit(1);
+			}
+			close(readyPipe[1]);
+
+			pid_t orphan;
+			ssize_t ret = read(readyPipe[0], &orphan, sizeof(orphan));
+			close(readyPipe[0]);
+			ensure_equals(ret, (ssize_t) sizeof(orphan));
+			orphans.push_back(orphan);
+
+			ensure_equals(waitpid(leader, NULL, 0), leader);
+			ensure_equals(getpgid(orphan), leader);
+			return orphan;
+		}
+
+		static void reap(pid_t pid, int *status, pid_t *result) {
+			*result = syscalls::waitpid(pid, status, 0);
+		}
+		#endif
 	};
 
 	DEFINE_TEST_GROUP(Watchdog_AgentWatcherTest);
@@ -39,70 +91,44 @@ namespace tut {
 	#ifdef __linux__
 	TEST_METHOD(1) {
 		set_test_name("killOrphanedProcessGroup() terminates processes that a crashed "
-			"agent left behind in its process group, using SIGKILL for those "
-			"that ignore SIGTERM");
+			"agent left behind in its process group using SIGTERM, and returns "
+			"once they are gone");
 
-		// Orphans get reparented to us instead of to init, so that we can
-		// observe which signal killed them.
-		ensure_equals(prctl(PR_SET_CHILD_SUBREAPER, 1), 0);
+		pid_t leader;
+		pid_t orphan = createOrphan(false, leader);
 
-		// Each orphan reports {pid, ignoresSigterm} here once it is ready.
-		int readyPipe[2];
-		ensure_equals(pipe(readyPipe), 0);
+		// killOrphanedProcessGroup() only sees the group as empty once the
+		// orphan has been reaped, so reap it in the background. This way the
+		// grace period can be long without slowing down the test. It must be
+		// long because the orphan can take hundreds of milliseconds to die:
+		// Valgrind performs its leak check in the orphan upon SIGTERM.
+		int status = 0;
+		pid_t reapResult = -1;
+		TempThread reaper(boost::bind(&reap, orphan, &status, &reapResult));
+		TestableAgentWatcher::killOrphanedProcessGroup(leader, "test agent", 30000);
+		reaper.join();
+		orphans.clear();
 
-		// Simulates an agent: a process group leader with two children
-		// (stand-ins for app processes), which then crashes.
-		pid_t leader = fork();
-		if (leader == 0) {
-			setpgid(0, 0);
-			for (int ignoresSigterm = 0; ignoresSigterm <= 1; ignoresSigterm++) {
-				if (fork() == 0) {
-					if (ignoresSigterm) {
-						signal(SIGTERM, SIG_IGN);
-					}
-					int report[2] = { (int) getpid(), ignoresSigterm };
-					if (write(readyPipe[1], report, sizeof(report)) != sizeof(report)) {
-						_exit(1);
-					}
-					while (true) {
-						pause();
-					}
-				}
-			}
-			_exit(1);
-		}
-		close(readyPipe[1]);
+		ensure_equals("orphan exited", reapResult, orphan);
+		ensure("orphan was signaled", WIFSIGNALED(status));
+		ensure_equals("orphan got SIGTERM", WTERMSIG(status), SIGTERM);
+	}
 
-		pid_t honorsSigterm = -1, ignoresSigterm = -1;
-		for (int i = 0; i < 2; i++) {
-			int report[2];
-			ensure_equals(read(readyPipe[0], report, sizeof(report)), (ssize_t) sizeof(report));
-			orphans.push_back(report[0]);
-			if (report[1]) {
-				ignoresSigterm = report[0];
-			} else {
-				honorsSigterm = report[0];
-			}
-		}
-		close(readyPipe[0]);
-		ensure_equals(waitpid(leader, NULL, 0), leader);
-		ensure_equals(getpgid(honorsSigterm), leader);
-		ensure_equals(getpgid(ignoresSigterm), leader);
+	TEST_METHOD(2) {
+		set_test_name("killOrphanedProcessGroup() uses SIGKILL for processes that "
+			"are still there after the grace period");
+
+		pid_t leader;
+		pid_t orphan = createOrphan(true, leader);
 
 		TestableAgentWatcher::killOrphanedProcessGroup(leader, "test agent", 100);
 
 		int status;
-		ensure_equals("process that honors SIGTERM exited",
-			TestableAgentWatcher::timedWaitPid(honorsSigterm, &status, 5000), honorsSigterm);
-		ensure("process that honors SIGTERM was signaled", WIFSIGNALED(status));
-		ensure_equals("process that honors SIGTERM got SIGTERM", WTERMSIG(status), SIGTERM);
-
-		ensure_equals("process that ignores SIGTERM exited",
-			TestableAgentWatcher::timedWaitPid(ignoresSigterm, &status, 5000), ignoresSigterm);
-		ensure("process that ignores SIGTERM was signaled", WIFSIGNALED(status));
-		ensure_equals("process that ignores SIGTERM got SIGKILL", WTERMSIG(status), SIGKILL);
-
+		ensure_equals("orphan exited",
+			TestableAgentWatcher::timedWaitPid(orphan, &status, 5000), orphan);
 		orphans.clear();
+		ensure("orphan was signaled", WIFSIGNALED(status));
+		ensure_equals("orphan got SIGKILL", WTERMSIG(status), SIGKILL);
 	}
 	#endif
 }
